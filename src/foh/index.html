@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Live translation — FOH</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/foh.css" />
+    <script>
+      (() => {
+        try {
+          const saved = localStorage.getItem("foh-theme");
+          if (saved === "dark" || saved === "light") {
+            document.documentElement.dataset.theme = saved;
+          }
+        } catch {
+          /* ignore */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div class="desk" data-order="en-th">
+      <section class="pane" data-pane="en" aria-label="English">
+        <header class="pane-head">
+          <span class="pane-title">English</span>
+          <button type="button" class="icon-btn copy" data-copy="en" title="Copy English" aria-label="Copy English">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"
+              />
+            </svg>
+          </button>
+        </header>
+        <div class="pane-scroll" id="pane-en"></div>
+      </section>
+
+      <section class="pane" data-pane="th" aria-label="Thai">
+        <header class="pane-head">
+          <span class="pane-title">Thai</span>
+          <button type="button" class="icon-btn copy" data-copy="th" title="Copy Thai" aria-label="Copy Thai">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"
+              />
+            </svg>
+          </button>
+        </header>
+        <div class="pane-scroll" id="pane-th" lang="th"></div>
+      </section>
+    </div>
+
+    <footer class="bar">
+      <div class="bar-brand">FOH</div>
+
+      <div class="bar-center">
+        <button
+          type="button"
+          id="mic"
+          class="mic"
+          aria-label="Start translation"
+          title="Start"
+        >
+          <svg class="icon-mic" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.49 6-3.31 6-6.72h-1.7z"
+            />
+          </svg>
+          <svg class="icon-stop" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M6 6h12v12H6z" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="bar-right">
+        <label class="bar-field">
+          <span>Mic</span>
+          <select id="device" aria-label="Audio input device"></select>
+        </label>
+        <label class="bar-field">
+          <span>Model</span>
+          <select id="model" aria-label="Translation model"></select>
+        </label>
+        <button
+          type="button"
+          id="lang-pill"
+          class="lang-pill"
+          aria-label="Swap language order"
+          title="Swap pane order"
+        >
+          <span id="lang-pill-text">English → Thai</span>
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M17 1l4 4-4 4"></path>
+            <path d="M3 11V9a4 4 0 014-4h14"></path>
+            <path d="M7 23l-4-4 4-4"></path>
+            <path d="M21 13v2a4 4 0 01-4 4H3"></path>
+          </svg>
+        </button>
+        <button type="button" id="theme" class="ghost" aria-label="Toggle theme">
+          Dark
+        </button>
+        <a class="board-link" href="/board?lang=en" target="_blank" rel="noopener"
+          >EN</a
+        >
+        <a class="board-link" href="/board?lang=th" target="_blank" rel="noopener"
+          >TH</a
+        >
+      </div>
+    </footer>
+
+    <p id="status" class="status" hidden></p>
+    <p id="error" class="error" hidden></p>
+
+    <script type="module" src="/foh.js"></script>
+  </body>
+</html>
