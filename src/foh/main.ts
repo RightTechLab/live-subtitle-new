@@ -29,17 +29,34 @@ type DeskState = {
   blocks: DeskBlock[];
 };
 
+type Lang = "en" | "th";
+type Screen = "setup" | "session";
+
 const deskEl = document.querySelector(".desk") as HTMLElement;
 const paneEn = document.getElementById("pane-en") as HTMLElement;
 const paneTh = document.getElementById("pane-th") as HTMLElement;
-const micBtn = document.getElementById("mic") as HTMLButtonElement;
-const deviceSelect = document.getElementById("device") as HTMLSelectElement;
-const modelSelect = document.getElementById("model") as HTMLSelectElement;
+const micSetup = document.getElementById("mic-setup") as HTMLButtonElement;
+const micSession = document.getElementById("mic-session") as HTMLButtonElement;
+const deviceSetup = document.getElementById("device-setup") as HTMLSelectElement;
+const deviceSession = document.getElementById(
+  "device-session",
+) as HTMLSelectElement;
+const modelSetup = document.getElementById("model-setup") as HTMLSelectElement;
+const modelSession = document.getElementById(
+  "model-session",
+) as HTMLSelectElement;
 const themeBtn = document.getElementById("theme") as HTMLButtonElement;
 const langPill = document.getElementById("lang-pill") as HTMLButtonElement;
-const langPillText = document.getElementById("lang-pill-text") as HTMLSpanElement;
+const langPillText = document.getElementById(
+  "lang-pill-text",
+) as HTMLSpanElement;
+const langLeft = document.getElementById("lang-left") as HTMLSelectElement;
+const langRight = document.getElementById("lang-right") as HTMLSelectElement;
+const swapBtn = document.getElementById("swap") as HTMLButtonElement;
 const statusEl = document.getElementById("status") as HTMLParagraphElement;
 const errorEl = document.getElementById("error") as HTMLParagraphElement;
+const setupEl = document.getElementById("setup") as HTMLElement;
+const sessionEl = document.getElementById("session") as HTMLElement;
 
 let busy = false;
 let running = false;
@@ -84,21 +101,26 @@ function showStatus(message: string | null): void {
   statusEl.textContent = message;
 }
 
-function paintMic(state: ControlState): void {
-  running = state.running;
-  micBtn.classList.toggle("live", state.running);
-  micBtn.setAttribute(
-    "aria-label",
-    state.running ? "Stop translation" : "Start translation",
-  );
-  micBtn.title = state.running ? "Stop" : "Start";
-  micBtn.disabled = busy;
-  deviceSelect.disabled = busy;
-  modelSelect.disabled = busy;
+function paintScreen(nextRunning: boolean): void {
+  running = nextRunning;
+  const screen: Screen = nextRunning ? "session" : "setup";
+  document.body.dataset.screen = screen;
+  setupEl.hidden = screen !== "setup";
+  sessionEl.hidden = screen !== "session";
+  micSetup.disabled = busy || nextRunning;
+  micSession.disabled = busy || !nextRunning;
+  deviceSetup.disabled = busy;
+  deviceSession.disabled = busy;
+  modelSetup.disabled = busy;
+  modelSession.disabled = busy;
+}
+
+function paintControl(state: ControlState): void {
+  paintScreen(state.running);
   showStatus(
     state.running
       ? `${state.model} · ${state.phase} · mic ${state.audioDevice}`
-      : `${state.model} · idle · mic ${state.audioDevice}`,
+      : null,
   );
 }
 
@@ -143,6 +165,7 @@ function applyEvent(raw: string): void {
       }
       return;
     }
+    if (!running) return;
     const last = desk.blocks.at(-1)?.seq ?? 0;
     if (event.seq === last) return;
     const next: DeskBlock = {
@@ -190,34 +213,48 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
-function fillDevices(payload: DevicesPayload): void {
+function fillSelect(
+  select: HTMLSelectElement,
+  options: { id: string; label: string }[],
+  current: string,
+): void {
   const fragment = document.createDocumentFragment();
-  for (const device of payload.devices) {
-    const option = document.createElement("option");
-    option.value = device.id;
-    option.textContent = `${device.id}: ${device.name}`;
-    if (device.id === payload.current) option.selected = true;
-    fragment.append(option);
+  for (const option of options) {
+    const node = document.createElement("option");
+    node.value = option.id;
+    node.textContent = option.label;
+    if (option.id === current) node.selected = true;
+    fragment.append(node);
   }
-  deviceSelect.replaceChildren(fragment);
-  if (payload.devices.length === 0) {
-    const option = document.createElement("option");
-    option.value = payload.current;
-    option.textContent = `${payload.current}: (no devices listed)`;
-    deviceSelect.append(option);
-  }
+  select.replaceChildren(fragment);
+}
+
+function fillDevices(payload: DevicesPayload): void {
+  const options =
+    payload.devices.length > 0
+      ? payload.devices.map((device) => ({
+          id: device.id,
+          label: `${device.id}: ${device.name}`,
+        }))
+      : [{ id: payload.current, label: `${payload.current}: (none listed)` }];
+  fillSelect(deviceSetup, options, payload.current);
+  fillSelect(deviceSession, options, payload.current);
 }
 
 function fillModels(payload: ModelsPayload): void {
-  const fragment = document.createDocumentFragment();
-  for (const model of payload.models) {
-    const option = document.createElement("option");
-    option.value = model.id;
-    option.textContent = model.label;
-    if (model.id === payload.current) option.selected = true;
-    fragment.append(option);
-  }
-  modelSelect.replaceChildren(fragment);
+  const options = payload.models.map((model) => ({
+    id: model.id,
+    label: model.label,
+  }));
+  fillSelect(modelSetup, options, payload.current);
+  fillSelect(modelSession, options, payload.current);
+}
+
+function syncPair(
+  from: HTMLSelectElement,
+  to: HTMLSelectElement,
+): void {
+  to.value = from.value;
 }
 
 async function refresh(): Promise<void> {
@@ -228,18 +265,13 @@ async function refresh(): Promise<void> {
   ]);
   fillDevices(devices);
   fillModels(models);
-  paintMic(state);
-  if (!state.running && state.phase === "down" && desk.blocks.length > 0) {
-    // Keep last session visible until next Start; Start clears via stop path.
-  }
+  paintControl(state);
 }
 
 async function withBusy(action: () => Promise<void>): Promise<void> {
   if (busy) return;
   busy = true;
-  micBtn.disabled = true;
-  deviceSelect.disabled = true;
-  modelSelect.disabled = true;
+  paintScreen(running);
   showError(null);
   try {
     await action();
@@ -251,12 +283,12 @@ async function withBusy(action: () => Promise<void>): Promise<void> {
       await refresh();
     } catch (err) {
       showError(err instanceof Error ? err.message : String(err));
-      paintMic({
+      paintControl({
         running: false,
         phase: "down",
         engine: "?",
-        audioDevice: deviceSelect.value || "0",
-        model: modelSelect.value || "?",
+        audioDevice: deviceSetup.value || "0",
+        model: modelSetup.value || "?",
       });
     }
   }
@@ -266,6 +298,28 @@ function paintOrder(): void {
   deskEl.dataset.order = order;
   langPillText.textContent =
     order === "en-th" ? "English → Thai" : "Thai → English";
+  if (order === "en-th") {
+    langLeft.value = "en";
+    langRight.value = "th";
+  } else {
+    langLeft.value = "th";
+    langRight.value = "en";
+  }
+}
+
+function syncLangPair(changed: "left" | "right"): void {
+  const left = langLeft.value as Lang;
+  const right = langRight.value as Lang;
+  if (left === right) {
+    if (changed === "left") {
+      langRight.value = left === "en" ? "th" : "en";
+    } else {
+      langLeft.value = right === "en" ? "th" : "en";
+    }
+  }
+  order =
+    langLeft.value === "en" && langRight.value === "th" ? "en-th" : "th-en";
+  paintOrder();
 }
 
 function copyPane(lang: "en" | "th"): void {
@@ -275,24 +329,35 @@ function copyPane(lang: "en" | "th"): void {
   });
 }
 
+function startSession(): void {
+  void withBusy(async () => {
+    clearDesk();
+    await api("/api/control/start", { method: "POST" });
+  });
+}
+
+function stopSession(): void {
+  void withBusy(async () => {
+    await api("/api/control/stop", { method: "POST" });
+    clearDesk();
+  });
+}
+
 themeBtn.addEventListener("click", () => {
   setTheme(theme() === "dark" ? "light" : "dark");
 });
 
-micBtn.addEventListener("click", () => {
-  void withBusy(async () => {
-    if (running) {
-      await api("/api/control/stop", { method: "POST" });
-      clearDesk();
-    } else {
-      clearDesk();
-      await api("/api/control/start", { method: "POST" });
-    }
-  });
+micSetup.addEventListener("click", () => {
+  if (!running) startSession();
 });
 
-deviceSelect.addEventListener("change", () => {
-  const id = deviceSelect.value;
+micSession.addEventListener("click", () => {
+  if (running) stopSession();
+});
+
+deviceSetup.addEventListener("change", () => {
+  syncPair(deviceSetup, deviceSession);
+  const id = deviceSetup.value;
   void withBusy(async () => {
     await api("/api/audio/device", {
       method: "POST",
@@ -301,8 +366,20 @@ deviceSelect.addEventListener("change", () => {
   });
 });
 
-modelSelect.addEventListener("change", () => {
-  const id = modelSelect.value;
+deviceSession.addEventListener("change", () => {
+  syncPair(deviceSession, deviceSetup);
+  const id = deviceSession.value;
+  void withBusy(async () => {
+    await api("/api/audio/device", {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    });
+  });
+});
+
+modelSetup.addEventListener("change", () => {
+  syncPair(modelSetup, modelSession);
+  const id = modelSetup.value;
   void withBusy(async () => {
     await api("/api/model", {
       method: "POST",
@@ -310,6 +387,25 @@ modelSelect.addEventListener("change", () => {
     });
   });
 });
+
+modelSession.addEventListener("change", () => {
+  syncPair(modelSession, modelSetup);
+  const id = modelSession.value;
+  void withBusy(async () => {
+    await api("/api/model", {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    });
+  });
+});
+
+swapBtn.addEventListener("click", () => {
+  order = order === "en-th" ? "th-en" : "en-th";
+  paintOrder();
+});
+
+langLeft.addEventListener("change", () => syncLangPair("left"));
+langRight.addEventListener("change", () => syncLangPair("right"));
 
 langPill.addEventListener("click", () => {
   order = order === "en-th" ? "th-en" : "en-th";
@@ -325,6 +421,7 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
 
 paintThemeButton();
 paintOrder();
+paintScreen(false);
 connect();
 void refresh().catch((err) => {
   showError(err instanceof Error ? err.message : String(err));
