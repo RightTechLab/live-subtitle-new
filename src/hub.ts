@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
+import type { Control } from "./control.ts";
 import type { Utterance } from "./engine.ts";
 import {
   encode,
@@ -16,6 +17,7 @@ import {
 export type Hub = {
   commit(utterance: Utterance): void;
   phase(phase: Phase): void;
+  getPhase(): Phase;
   listen(port: number, host: string): Promise<void>;
   close(): Promise<void>;
 };
@@ -26,6 +28,7 @@ type Client = {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BOARD_ROOT = path.resolve(__dirname, "../dist/board");
+const FOH_ROOT = path.resolve(__dirname, "../dist/foh");
 
 function contentType(filePath: string): string {
   if (filePath.endsWith(".js")) return "text/javascript; charset=utf-8";
@@ -50,7 +53,8 @@ function sendFile(
   });
 }
 
-export function createHub(): Hub {
+export function createHub(opts: { control: Control }): Hub {
+  const { control } = opts;
   let nextSeq = 0;
   let currentPhase: Phase = "down";
   const clients = new Set<Client>();
@@ -102,41 +106,58 @@ export function createHub(): Hub {
       broadcast(status(next));
     },
 
+    getPhase() {
+      return currentPhase;
+    },
+
     listen(port, host) {
       return new Promise((resolve, reject) => {
         server = http.createServer((req, res) => {
           const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
 
-          if (url.pathname === "/") {
-            res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-            res.end(
-              `<!doctype html><meta charset="utf-8"><title>Stage boards</title>
-<p>Open the kiosk URLs:</p>
-<ul>
-<li><a href="/board?lang=en">/board?lang=en</a></li>
-<li><a href="/board?lang=th">/board?lang=th</a></li>
-</ul>`,
-            );
-            return;
-          }
+          void (async () => {
+            if (await control.handle(req, res, url)) return;
 
-          if (url.pathname === "/board") {
-            sendFile(res, path.join(BOARD_ROOT, "index.html"));
-            return;
-          }
+            if (url.pathname === "/") {
+              sendFile(res, path.join(FOH_ROOT, "index.html"));
+              return;
+            }
 
-          if (url.pathname === "/board.js") {
-            sendFile(res, path.join(BOARD_ROOT, "board.js"));
-            return;
-          }
+            if (url.pathname === "/foh.js") {
+              sendFile(res, path.join(FOH_ROOT, "foh.js"));
+              return;
+            }
 
-          if (url.pathname === "/board.css") {
-            sendFile(res, path.join(BOARD_ROOT, "board.css"));
-            return;
-          }
+            if (url.pathname === "/foh.css") {
+              sendFile(res, path.join(FOH_ROOT, "foh.css"));
+              return;
+            }
 
-          res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-          res.end("Not found");
+            if (url.pathname === "/board") {
+              sendFile(res, path.join(BOARD_ROOT, "index.html"));
+              return;
+            }
+
+            if (url.pathname === "/board.js") {
+              sendFile(res, path.join(BOARD_ROOT, "board.js"));
+              return;
+            }
+
+            if (url.pathname === "/board.css") {
+              sendFile(res, path.join(BOARD_ROOT, "board.css"));
+              return;
+            }
+
+            res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("Not found");
+          })().catch((err) => {
+            if (!res.headersSent) {
+              res.writeHead(500, {
+                "Content-Type": "text/plain; charset=utf-8",
+              });
+              res.end(err instanceof Error ? err.message : String(err));
+            }
+          });
         });
 
         wss = new WebSocketServer({ noServer: true });
@@ -165,14 +186,22 @@ export function createHub(): Hub {
 
     close() {
       return new Promise((resolve) => {
-        for (const client of clients) {
-          clients.delete(client);
+        clients.clear();
+        if (wss) {
+          for (const socket of wss.clients) {
+            try {
+              socket.terminate();
+            } catch {
+              /* ignore */
+            }
+          }
         }
         const finish = () => {
           if (!server) {
             resolve();
             return;
           }
+          server.closeAllConnections();
           server.close(() => resolve());
         };
         if (wss) {

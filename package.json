@@ -4,15 +4,17 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.board.json --noEmit",
-    "build:board": "node scripts/build-board.mjs",
-    "start": "npm run typecheck && npm run build:board && tsx src/index.ts",
-    "dev": "npm run build:board && tsx src/index.ts"
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.board.json --noEmit && tsc -p tsconfig.foh.json --noEmit",
+    "build:board": "node scripts/build-static.mjs",
+    "build:static": "node scripts/build-static.mjs",
+    "start": "npm run typecheck && npm run build:static && tsx src/index.ts",
+    "dev": "npm run build:static && tsx src/index.ts"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
+    "@google/genai": "^2.32.0",
     "ws": "^8.18.3"
   },
   "devDependencies": {

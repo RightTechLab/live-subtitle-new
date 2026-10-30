@@ -5,5 +5,5 @@
     "lib": ["ES2022"]
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/board/**"]
+  "exclude": ["src/board/**", "src/foh/**"]
 }
