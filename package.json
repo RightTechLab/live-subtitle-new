@@ -1,0 +1,28 @@
+{
+  "name": "live-translation",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.board.json --noEmit && tsc -p tsconfig.foh.json --noEmit",
+    "build:board": "node scripts/build-static.mjs",
+    "build:static": "node scripts/build-static.mjs",
+    "start": "npm run typecheck && npm run build:static && tsx src/index.ts",
+    "dev": "npm run build:static && tsx src/index.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@google/genai": "^2.32.0",
+    "microsoft-cognitiveservices-speech-sdk": "^1.53.0",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "@types/ws": "^8.18.1",
+    "esbuild": "^0.25.5",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  }
+}
