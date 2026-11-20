@@ -23,6 +23,11 @@ export type BoardEvent =
       readonly text: Readonly<Record<Lang, string>>;
     }
   | {
+      /** Live open paragraph (Maestra-style). null clears it. */
+      readonly kind: "draft";
+      readonly text: Readonly<Record<Lang, string>> | null;
+    }
+  | {
       readonly kind: "status";
       readonly phase: Phase;
     };
@@ -100,10 +105,31 @@ export function status(phase: Phase): BoardEvent {
   return { kind: "status", phase };
 }
 
+/** Open (still growing) bilingual paragraph for the desk. Stage boards ignore this. */
+export function draft(
+  text: Readonly<Record<Lang, string>> | null,
+): BoardEvent {
+  if (text === null) {
+    return { kind: "draft", text: null };
+  }
+  return {
+    kind: "draft",
+    text: {
+      en: nonEmpty(text.en, "text.en"),
+      th: nonEmpty(text.th, "text.th"),
+    },
+  };
+}
+
 export function apply(board: Board, event: BoardEvent): Board {
   if (event.kind === "status") {
     if (board.phase === event.phase) return board;
     return { ...board, phase: event.phase };
+  }
+
+  // Stage boards stay locked-finals only (no live draft flicker).
+  if (event.kind === "draft") {
+    return board;
   }
 
   const last = board.cards.at(-1)?.seq ?? 0;
@@ -126,6 +152,11 @@ type WireV1 =
     }
   | {
       v: 1;
+      kind: "draft";
+      text: { en: string; th: string } | null;
+    }
+  | {
+      v: 1;
       kind: "status";
       phase: Phase;
     };
@@ -140,7 +171,15 @@ export function encode(event: BoardEvent): string {
           source: event.source,
           text: { en: event.text.en, th: event.text.th },
         }
-      : { v: 1, kind: "status", phase: event.phase };
+      : event.kind === "draft"
+        ? {
+            v: 1,
+            kind: "draft",
+            text: event.text
+              ? { en: event.text.en, th: event.text.th }
+              : null,
+          }
+        : { v: 1, kind: "status", phase: event.phase };
   return JSON.stringify(wire);
 }
 
@@ -192,6 +231,21 @@ export function decode(raw: unknown): BoardEvent {
       source: record.source,
       text: { en: lines.en, th: lines.th },
     });
+  }
+
+  if (record.kind === "draft") {
+    if (record.text === null) {
+      return draft(null);
+    }
+    const text = record.text;
+    if (typeof text !== "object" || text === null || Array.isArray(text)) {
+      throw new ProtocolError("draft.text is invalid");
+    }
+    const lines = text as Record<string, unknown>;
+    if (typeof lines.en !== "string" || typeof lines.th !== "string") {
+      throw new ProtocolError("draft.text must include en and th strings");
+    }
+    return draft({ en: lines.en, th: lines.th });
   }
 
   throw new ProtocolError("unknown wire kind");

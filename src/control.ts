@@ -9,10 +9,12 @@ import { selectEngine } from "./engines/index.ts";
 import { runFixture } from "./fixture.ts";
 import type { Hub } from "./hub.ts";
 import {
-  currentGeminiModel,
-  isKnownGeminiModel,
-  listGeminiModels,
+  AZURE_MODEL,
+  currentChoiceForMode,
+  listEngineChoices,
+  modeFromChoice,
 } from "./models.ts";
+import { isLang, type Lang } from "./shared/board-event.ts";
 
 export type ControlState = {
   running: boolean;
@@ -20,6 +22,7 @@ export type ControlState = {
   engine: "fixture" | "gemini" | "azure";
   audioDevice: string;
   model: string;
+  source: Lang;
 };
 
 export type Control = {
@@ -28,6 +31,7 @@ export type Control = {
   stop(): Promise<void>;
   setAudioDevice(id: string): Promise<void>;
   setModel(id: string): Promise<void>;
+  setSource(source: Lang): Promise<void>;
   handle(
     req: IncomingMessage,
     res: ServerResponse,
@@ -82,7 +86,9 @@ export function createControl(opts: {
   getHub: () => Hub;
   mode: Mode;
 }): Control {
-  const { getHub, mode } = opts;
+  const { getHub } = opts;
+  let mode: Mode = opts.mode;
+  let sourceLang: Lang = "en";
   let running = false;
   let starting = false;
   let stopFixture: (() => void) | undefined;
@@ -90,12 +96,14 @@ export function createControl(opts: {
 
   const control: Control = {
     state() {
+      const engine = engineLabel(mode);
       return {
         running,
         phase: getHub().getPhase(),
-        engine: engineLabel(mode),
+        engine,
         audioDevice: currentAudioDeviceId(),
-        model: currentGeminiModel(),
+        model: currentChoiceForMode(mode),
+        source: sourceLang,
       };
     },
 
@@ -116,7 +124,13 @@ export function createControl(opts: {
         }
         const engine = selectEngine(mode.id);
         liveEngine = engine;
-        await engine.start((utterance) => hub.commit(utterance));
+        await engine.start(
+          {
+            final: (utterance) => hub.commit(utterance),
+            draft: (text) => hub.draft(text),
+          },
+          { source: sourceLang },
+        );
         hub.phase("live");
         running = true;
       } catch (err) {
@@ -171,18 +185,56 @@ export function createControl(opts: {
     },
 
     async setModel(id: string) {
-      if (!isKnownGeminiModel(id)) {
-        const err = new Error(`unknown model ${id}`) as Error & {
+      let next: Mode;
+      try {
+        next = modeFromChoice(id);
+      } catch (cause) {
+        const err = new Error(
+          cause instanceof Error ? cause.message : String(cause),
+        ) as Error & { status: number };
+        err.status = 400;
+        throw err;
+      }
+
+      const wasRunning = running;
+      if (wasRunning) {
+        await control.stop();
+      }
+
+      mode = next;
+      if (next.kind === "engine" && next.id === "azure") {
+        process.env.ENGINE = "azure";
+      } else if (next.kind === "engine" && next.id === "gemini") {
+        process.env.ENGINE = "gemini";
+        process.env.GEMINI_MODEL = id;
+      }
+
+      console.log(
+        `engine set to ${engineLabel(mode)}${
+          id !== AZURE_MODEL.id ? ` model=${id}` : ""
+        }`,
+      );
+
+      if (wasRunning) {
+        await control.start();
+      }
+    },
+
+    async setSource(source: Lang) {
+      if (!isLang(source)) {
+        const err = new Error("source must be en or th") as Error & {
           status: number;
         };
         err.status = 400;
         throw err;
       }
+      if (sourceLang === source) return;
       const wasRunning = running;
       if (wasRunning) {
         await control.stop();
       }
-      process.env.GEMINI_MODEL = id;
+      sourceLang = source;
+      console.log(`translate source set to ${sourceLang}`);
       if (wasRunning) {
         await control.start();
       }
@@ -198,7 +250,34 @@ export function createControl(opts: {
         }
 
         if (req.method === "POST" && url.pathname === "/api/control/start") {
+          const body = await readJsonBody(req);
+          if (
+            typeof body === "object" &&
+            body !== null &&
+            "source" in body &&
+            isLang((body as { source: unknown }).source)
+          ) {
+            sourceLang = (body as { source: Lang }).source;
+          }
           await control.start();
+          sendJson(res, 200, control.state());
+          return true;
+        }
+
+        if (req.method === "POST" && url.pathname === "/api/direction") {
+          const body = await readJsonBody(req);
+          const source =
+            typeof body === "object" &&
+            body !== null &&
+            "source" in body &&
+            isLang((body as { source: unknown }).source)
+              ? (body as { source: Lang }).source
+              : null;
+          if (!source) {
+            sendJson(res, 400, { error: "source must be en or th" });
+            return true;
+          }
+          await control.setSource(source);
           sendJson(res, 200, control.state());
           return true;
         }
@@ -241,9 +320,11 @@ export function createControl(opts: {
         }
 
         if (req.method === "GET" && url.pathname === "/api/models") {
+          const engine = engineLabel(mode);
           sendJson(res, 200, {
-            models: listGeminiModels(),
-            current: currentGeminiModel(),
+            models: listEngineChoices(),
+            current: currentChoiceForMode(mode),
+            engine,
           });
           return true;
         }
@@ -262,9 +343,11 @@ export function createControl(opts: {
             return true;
           }
           await control.setModel(id);
+          const engine = engineLabel(mode);
           sendJson(res, 200, {
-            models: listGeminiModels(),
-            current: currentGeminiModel(),
+            models: listEngineChoices(),
+            current: currentChoiceForMode(mode),
+            engine,
             control: control.state(),
           });
           return true;

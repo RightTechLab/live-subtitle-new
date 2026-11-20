@@ -9,9 +9,21 @@ export type Utterance = Readonly<{
 }>;
 
 export type FinalSink = (utterance: Utterance) => void;
+export type DraftSink = (text: BothLangs) => void;
+
+export type EngineSink = {
+  final: FinalSink;
+  /** Live open paragraph while still speaking (optional). */
+  draft?: DraftSink;
+};
+
+/** FOH direction → fixed Azure source (multilingual LID has no interim translations). */
+export type EngineStartOpts = {
+  source?: Lang;
+};
 
 export type TranslationEngine = {
-  start(sink: FinalSink): Promise<void>;
+  start(sink: EngineSink, opts?: EngineStartOpts): Promise<void>;
   stop(): Promise<void>;
 };
 

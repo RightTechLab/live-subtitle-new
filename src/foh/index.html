@@ -3,7 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Live translation — FOH</title>
+    <title>Live Translate · Desk</title>
+    <link rel="icon" href="/favicon.ico?v=2" sizes="any" />
+    <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -26,22 +29,33 @@
   </head>
   <body data-screen="setup">
     <header class="topbar">
-      <a class="board-link" href="/board?lang=en" target="_blank" rel="noopener"
-        >EN board</a
+      <a class="brand" href="/" aria-label="Live Translate home">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Live Translate</span>
+      </a>
+      <button
+        type="button"
+        id="theme"
+        class="menu-btn"
+        aria-label="Toggle theme"
+        title="Toggle theme"
       >
-      <a class="board-link" href="/board?lang=th" target="_blank" rel="noopener"
-        >TH board</a
-      >
-      <button type="button" id="theme" class="ghost" aria-label="Toggle theme">
-        Dark
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"
+          />
+        </svg>
       </button>
     </header>
 
     <section id="setup" class="setup" aria-label="Setup">
-      <h1>What would you like to do today?</h1>
+      <div class="hero">
+        <h1>Live Translate</h1>
+      </div>
 
-      <div class="mode-pill">
-        <span class="mode">
+      <div class="mode-track" role="presentation">
+        <span class="mode active">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path
               fill="currentColor"
@@ -53,7 +67,7 @@
       </div>
 
       <div class="langs">
-        <label class="lang">
+        <label class="lang-pill-wrap">
           <select id="lang-left" aria-label="Left language">
             <option value="en">English</option>
             <option value="th">Thai</option>
@@ -82,7 +96,7 @@
             <path d="M21 13v2a4 4 0 01-4 4H3"></path>
           </svg>
         </button>
-        <label class="lang">
+        <label class="lang-pill-wrap">
           <select id="lang-right" aria-label="Right language">
             <option value="th">Thai</option>
             <option value="en">English</option>
@@ -90,18 +104,18 @@
         </label>
       </div>
 
-      <label class="field">
-        <span>Model</span>
-        <select id="model-setup" aria-label="Translation model"></select>
-      </label>
-
-      <label class="field">
-        <span>Microphone</span>
-        <select id="device-setup" aria-label="Audio input device"></select>
-      </label>
+      <div class="setup-fields">
+        <label class="field">
+          <span>Engine</span>
+          <select id="model-setup" aria-label="Translation engine"></select>
+        </label>
+        <label class="field">
+          <span>Microphone</span>
+          <select id="device-setup" aria-label="Audio input device"></select>
+        </label>
+      </div>
 
       <div class="mic-wrap">
-        <div class="hint">Press and start talking</div>
         <button
           type="button"
           id="mic-setup"
@@ -164,7 +178,10 @@
       </div>
 
       <footer class="bar">
-        <div class="bar-brand">FOH</div>
+        <div class="bar-brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          Live Translate
+        </div>
         <div class="bar-center">
           <button
             type="button"
@@ -184,8 +201,8 @@
             <select id="device-session" aria-label="Audio input device"></select>
           </label>
           <label class="bar-field">
-            <span>Model</span>
-            <select id="model-session" aria-label="Translation model"></select>
+            <span>Engine</span>
+            <select id="model-session" aria-label="Translation engine"></select>
           </label>
           <button
             type="button"

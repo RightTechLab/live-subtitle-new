@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Control } from "./control.ts";
 import type { Utterance } from "./engine.ts";
+import type { BothLangs } from "./engine.ts";
 import {
+  draft as draftEvent,
   encode,
   parseLang,
   seal,
@@ -16,6 +18,8 @@ import {
 
 export type Hub = {
   commit(utterance: Utterance): void;
+  /** Push / clear the live open paragraph (desk only). */
+  draft(text: BothLangs | null): void;
   phase(phase: Phase): void;
   getPhase(): Phase;
   listen(port: number, host: string): Promise<void>;
@@ -34,6 +38,9 @@ function contentType(filePath: string): string {
   if (filePath.endsWith(".js")) return "text/javascript; charset=utf-8";
   if (filePath.endsWith(".css")) return "text/css; charset=utf-8";
   if (filePath.endsWith(".html")) return "text/html; charset=utf-8";
+  if (filePath.endsWith(".svg")) return "image/svg+xml";
+  if (filePath.endsWith(".png")) return "image/png";
+  if (filePath.endsWith(".ico")) return "image/x-icon";
   return "application/octet-stream";
 }
 
@@ -41,6 +48,7 @@ function sendFile(
   res: http.ServerResponse,
   filePath: string,
   statusCode = 200,
+  extraHeaders?: Record<string, string>,
 ): void {
   fs.readFile(filePath, (err, data) => {
     if (err) {
@@ -48,7 +56,10 @@ function sendFile(
       res.end("Not found");
       return;
     }
-    res.writeHead(statusCode, { "Content-Type": contentType(filePath) });
+    res.writeHead(statusCode, {
+      "Content-Type": contentType(filePath),
+      ...extraHeaders,
+    });
     res.end(data);
   });
 }
@@ -99,6 +110,11 @@ export function createHub(opts: { control: Control }): Hub {
           text: utterance.text,
         }),
       );
+      broadcast(draftEvent(null));
+    },
+
+    draft(text) {
+      broadcast(draftEvent(text));
     },
 
     phase(next) {
@@ -130,6 +146,27 @@ export function createHub(opts: { control: Control }): Hub {
 
             if (url.pathname === "/foh.css") {
               sendFile(res, path.join(FOH_ROOT, "foh.css"));
+              return;
+            }
+
+            if (url.pathname === "/favicon.svg") {
+              sendFile(res, path.join(FOH_ROOT, "favicon.svg"), 200, {
+                "Cache-Control": "no-cache",
+              });
+              return;
+            }
+
+            if (url.pathname === "/favicon.ico") {
+              sendFile(res, path.join(FOH_ROOT, "favicon.ico"), 200, {
+                "Cache-Control": "no-cache",
+              });
+              return;
+            }
+
+            if (url.pathname === "/apple-touch-icon.png") {
+              sendFile(res, path.join(FOH_ROOT, "apple-touch-icon.png"), 200, {
+                "Cache-Control": "no-cache",
+              });
               return;
             }
 

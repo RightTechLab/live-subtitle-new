@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@google/genai": "^2.32.0",
+    "microsoft-cognitiveservices-speech-sdk": "^1.53.0",
     "ws": "^8.18.3"
   },
   "devDependencies": {

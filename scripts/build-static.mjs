@@ -24,6 +24,19 @@ async function buildBundle(opts) {
     path.join(outdir, "index.html"),
   );
   fs.copyFileSync(path.join(root, opts.css), path.join(outdir, opts.cssName));
+  if (opts.faviconDir) {
+    for (const name of [
+      "favicon.svg",
+      "favicon.ico",
+      "favicon-32.png",
+      "apple-touch-icon.png",
+    ]) {
+      const from = path.join(root, opts.faviconDir, name);
+      if (fs.existsSync(from)) {
+        fs.copyFileSync(from, path.join(outdir, name));
+      }
+    }
+  }
 
   console.log(`${opts.name} built → dist/${opts.name}`);
 }
@@ -44,4 +57,5 @@ await buildBundle({
   html: "src/foh/index.html",
   css: "src/foh/foh.css",
   cssName: "foh.css",
+  faviconDir: "src/foh",
 });

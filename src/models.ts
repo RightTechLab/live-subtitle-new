@@ -1,3 +1,5 @@
+import type { Mode } from "./engines/index.ts";
+
 export type ModelOption = {
   readonly id: string;
   readonly label: string;
@@ -12,6 +14,11 @@ export const GEMINI_MODELS: readonly ModelOption[] = [
 ];
 
 const DEFAULT_MODEL = GEMINI_MODELS[0]!.id;
+
+export const AZURE_MODEL: ModelOption = {
+  id: "azure-speech-translation",
+  label: "Azure Speech Translation",
+};
 
 export function listGeminiModels(): ModelOption[] {
   const extra = process.env.GEMINI_MODELS?.split(",")
@@ -32,4 +39,49 @@ export function currentGeminiModel(): string {
 
 export function isKnownGeminiModel(id: string): boolean {
   return listGeminiModels().some((model) => model.id === id);
+}
+
+/** FOH engine picker: Azure + every Gemini Live Translate model. */
+export function listEngineChoices(): ModelOption[] {
+  return [AZURE_MODEL, ...listGeminiModels()];
+}
+
+export function currentChoiceForMode(mode: Mode): string {
+  if (mode.kind === "engine" && mode.id === "azure") {
+    return AZURE_MODEL.id;
+  }
+  if (mode.kind === "engine" && mode.id === "gemini") {
+    return currentGeminiModel();
+  }
+  // Fixture: no live engine yet — first dropdown choice until the user picks.
+  return listEngineChoices()[0]!.id;
+}
+
+export function modeFromChoice(id: string): Mode {
+  if (id === AZURE_MODEL.id) {
+    return { kind: "engine", id: "azure" };
+  }
+  if (isKnownGeminiModel(id)) {
+    return { kind: "engine", id: "gemini" };
+  }
+  throw new Error(`unknown engine/model ${id}`);
+}
+
+/** @deprecated prefer listEngineChoices — kept for any old call sites */
+export function listModelsForEngine(
+  engine: "fixture" | "gemini" | "azure",
+): ModelOption[] {
+  if (engine === "azure") return [AZURE_MODEL];
+  if (engine === "fixture") {
+    return [{ id: "fixture", label: "Rehearsal (no model)" }];
+  }
+  return listGeminiModels();
+}
+
+export function currentModelForEngine(
+  engine: "fixture" | "gemini" | "azure",
+): string {
+  if (engine === "azure") return AZURE_MODEL.id;
+  if (engine === "fixture") return "fixture";
+  return currentGeminiModel();
 }

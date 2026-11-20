@@ -6,6 +6,7 @@ type ControlState = {
   engine: string;
   audioDevice: string;
   model: string;
+  source?: string;
 };
 
 type DevicesPayload = {
@@ -27,6 +28,8 @@ type DeskBlock = {
 type DeskState = {
   phase: Phase;
   blocks: DeskBlock[];
+  /** Live open paragraph (grows until sealed). */
+  draft: { en: string; th: string } | null;
 };
 
 type Lang = "en" | "th";
@@ -60,7 +63,7 @@ const sessionEl = document.getElementById("session") as HTMLElement;
 
 let busy = false;
 let running = false;
-let desk: DeskState = { phase: "down", blocks: [] };
+let desk: DeskState = { phase: "down", blocks: [], draft: null };
 let order: "en-th" | "th-en" = "en-th";
 
 function theme(): "light" | "dark" {
@@ -68,7 +71,11 @@ function theme(): "light" | "dark" {
 }
 
 function paintThemeButton(): void {
-  themeBtn.textContent = theme() === "dark" ? "Light" : "Dark";
+  themeBtn.title = theme() === "dark" ? "Switch to light" : "Switch to dark";
+  themeBtn.setAttribute(
+    "aria-label",
+    theme() === "dark" ? "Switch to light theme" : "Switch to dark theme",
+  );
 }
 
 function setTheme(next: "light" | "dark"): void {
@@ -111,8 +118,8 @@ function paintScreen(nextRunning: boolean): void {
   micSession.disabled = busy || !nextRunning;
   deviceSetup.disabled = busy;
   deviceSession.disabled = busy;
-  modelSetup.disabled = busy;
-  modelSession.disabled = busy;
+  modelSetup.disabled = busy || nextRunning;
+  modelSession.disabled = busy || nextRunning;
 }
 
 function paintControl(state: ControlState): void {
@@ -124,9 +131,13 @@ function paintControl(state: ControlState): void {
   );
 }
 
-function blockNode(text: string, seq: number): HTMLElement {
+function blockNode(
+  text: string,
+  seq: number | "draft",
+  live = false,
+): HTMLElement {
   const wrap = document.createElement("div");
-  wrap.className = "block";
+  wrap.className = live ? "block draft" : "block";
   wrap.dataset.seq = String(seq);
   const accent = document.createElement("span");
   accent.className = "accent";
@@ -144,6 +155,10 @@ function paintDesk(): void {
     enFrag.append(blockNode(block.en, block.seq));
     thFrag.append(blockNode(block.th, block.seq));
   }
+  if (desk.draft) {
+    enFrag.append(blockNode(desk.draft.en, "draft", true));
+    thFrag.append(blockNode(desk.draft.th, "draft", true));
+  }
   paneEn.replaceChildren(enFrag);
   paneTh.replaceChildren(thFrag);
   paneEn.scrollTop = paneEn.scrollHeight;
@@ -151,7 +166,7 @@ function paintDesk(): void {
 }
 
 function clearDesk(): void {
-  desk = { phase: "down", blocks: [] };
+  desk = { phase: "down", blocks: [], draft: null };
   paintDesk();
 }
 
@@ -166,6 +181,16 @@ function applyEvent(raw: string): void {
       return;
     }
     if (!running) return;
+    if (event.kind === "draft") {
+      desk = {
+        ...desk,
+        draft: event.text
+          ? { en: event.text.en, th: event.text.th }
+          : null,
+      };
+      paintDesk();
+      return;
+    }
     const last = desk.blocks.at(-1)?.seq ?? 0;
     if (event.seq === last) return;
     const next: DeskBlock = {
@@ -174,9 +199,9 @@ function applyEvent(raw: string): void {
       th: event.text.th,
     };
     if (event.seq < last) {
-      desk = { ...desk, blocks: [next] };
+      desk = { ...desk, blocks: [next], draft: null };
     } else {
-      desk = { ...desk, blocks: [...desk.blocks, next] };
+      desk = { ...desk, blocks: [...desk.blocks, next], draft: null };
     }
     paintDesk();
   } catch {
@@ -248,6 +273,8 @@ function fillModels(payload: ModelsPayload): void {
   }));
   fillSelect(modelSetup, options, payload.current);
   fillSelect(modelSession, options, payload.current);
+  modelSetup.disabled = busy || running;
+  modelSession.disabled = busy || running;
 }
 
 function syncPair(
@@ -289,6 +316,7 @@ async function withBusy(action: () => Promise<void>): Promise<void> {
         engine: "?",
         audioDevice: deviceSetup.value || "0",
         model: modelSetup.value || "?",
+        source: sourceFromOrder(),
       });
     }
   }
@@ -329,10 +357,34 @@ function copyPane(lang: "en" | "th"): void {
   });
 }
 
+function sourceFromOrder(): Lang {
+  return order === "th-en" ? "th" : "en";
+}
+
+async function pushDirection(): Promise<void> {
+  await api("/api/direction", {
+    method: "POST",
+    body: JSON.stringify({ source: sourceFromOrder() }),
+  });
+}
+
 function startSession(): void {
   void withBusy(async () => {
+    // Sync Engine dropdown → server mode before Start (avoids blank fixture
+    // when the UI shows Azure/Gemini but mode was still rehearsal).
+    const engineId = modelSetup.value;
+    if (engineId) {
+      await api("/api/model", {
+        method: "POST",
+        body: JSON.stringify({ id: engineId }),
+      });
+    }
     clearDesk();
-    await api("/api/control/start", { method: "POST" });
+    // Fixed Azure source from FOH direction so interim drafts work.
+    await api("/api/control/start", {
+      method: "POST",
+      body: JSON.stringify({ source: sourceFromOrder() }),
+    });
   });
 }
 
@@ -402,14 +454,42 @@ modelSession.addEventListener("change", () => {
 swapBtn.addEventListener("click", () => {
   order = order === "en-th" ? "th-en" : "en-th";
   paintOrder();
+  if (running) {
+    void withBusy(async () => {
+      clearDesk();
+      await pushDirection();
+    });
+  }
 });
 
-langLeft.addEventListener("change", () => syncLangPair("left"));
-langRight.addEventListener("change", () => syncLangPair("right"));
+langLeft.addEventListener("change", () => {
+  syncLangPair("left");
+  if (running) {
+    void withBusy(async () => {
+      clearDesk();
+      await pushDirection();
+    });
+  }
+});
+langRight.addEventListener("change", () => {
+  syncLangPair("right");
+  if (running) {
+    void withBusy(async () => {
+      clearDesk();
+      await pushDirection();
+    });
+  }
+});
 
 langPill.addEventListener("click", () => {
   order = order === "en-th" ? "th-en" : "en-th";
   paintOrder();
+  if (running) {
+    void withBusy(async () => {
+      clearDesk();
+      await pushDirection();
+    });
+  }
 });
 
 for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {

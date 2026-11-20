@@ -1,16 +1,29 @@
 import { GoogleGenAI, Modality, type Session } from "@google/genai";
 import { readPcm, type PcmStream } from "../audio.ts";
-import { utterance, type FinalSink, type TranslationEngine } from "../engine.ts";
+import {
+  utterance,
+  type EngineSink,
+  type EngineStartOpts,
+  type TranslationEngine,
+} from "../engine.ts";
 import { currentGeminiModel } from "../models.ts";
 import type { Lang } from "../shared/board-event.ts";
 
 const DEDUPE_MS = 2500;
-/** Seal after a short pause — Live Translate is continuous, not turn-based. */
-const SETTLE_MS = 700;
-/** Force a board block during long continuous speech. */
-const FORCE_MS = 2200;
-const FORCE_CHARS = 90;
-const PUNCT_END = /[.!?。？！…]\s*$/u;
+/**
+ * Lock one Maestra-style *paragraph* (many sentences), not each sentence.
+ * Desk shows a live draft until a real pause (or a hard length/time ceiling).
+ * Do NOT seal on every `.?!` — that splits paragraphs into sentence crumbs.
+ */
+const SETTLE_MS = 2800;
+/** Hard ceiling while someone keeps talking without a clear stop. */
+const FORCE_MS = 12000;
+const FORCE_CHARS = 480;
+/** Don't time-force tiny mid-thought scraps. */
+const MIN_FORCE_CHARS = 100;
+/** Don't flood WS with draft frames. */
+const DRAFT_MIN_MS = 120;
+const LATIN_LETTER = /[A-Za-z]/;
 
 type Direction = {
   target: Lang;
@@ -37,6 +50,17 @@ function otherLang(lang: Lang): Lang {
   return lang === "en" ? "th" : "en";
 }
 
+function glueLatin(left: string, right: string): string {
+  if (
+    right.length > 0 &&
+    LATIN_LETTER.test(left.slice(-1)) &&
+    LATIN_LETTER.test(right[0]!)
+  ) {
+    return `${left} ${right}`;
+  }
+  return `${left}${right}`;
+}
+
 function mergeTranscript(buf: string, next: string): string {
   const piece = next.trim();
   if (piece.length === 0) return buf;
@@ -45,13 +69,17 @@ function mergeTranscript(buf: string, next: string): string {
   if (buf.startsWith(piece)) return buf;
   const max = Math.min(buf.length, piece.length);
   for (let n = max; n > 0; n -= 1) {
-    if (buf.endsWith(piece.slice(0, n))) {
-      return `${buf}${piece.slice(n)}`.trim();
-    }
+    if (!buf.endsWith(piece.slice(0, n))) continue;
+    // "talk" + "talkfor…" overlap must become "talk for…", not "talkfor…".
+    return glueLatin(buf, piece.slice(n)).replace(/\s+/g, " ").trim();
   }
   // Streaming fragments are usually space-prefixed already (" began as…").
-  if (/^\s/.test(next) || /[([{“"']$/.test(buf) || /^[,.;:!?)\]}”"']/.test(piece)) {
-    return `${buf}${piece}`.replace(/\s+/g, " ").trim();
+  if (
+    /^\s/.test(next) ||
+    /[([{“"']$/.test(buf) ||
+    /^[,.;:!?)\]}”"']/.test(piece)
+  ) {
+    return glueLatin(buf, piece).replace(/\s+/g, " ").trim();
   }
   return `${buf} ${piece}`.replace(/\s+/g, " ").trim();
 }
@@ -103,9 +131,15 @@ function shouldForceSeal(dir: Direction): boolean {
   const input = dir.inputBuf.trim();
   const output = dir.outputBuf.trim();
   if (input.length === 0 || output.length === 0) return false;
-  if (PUNCT_END.test(input) || PUNCT_END.test(output)) return true;
+  // Paragraph-sized only: length ceiling or long continuous speech.
+  // Sentence punctuation is ignored here so several sentences stay in one draft.
   if (input.length >= FORCE_CHARS || output.length >= FORCE_CHARS) return true;
-  if (dir.phraseStartedAt > 0 && Date.now() - dir.phraseStartedAt >= FORCE_MS) {
+  const age =
+    dir.phraseStartedAt > 0 ? Date.now() - dir.phraseStartedAt : 0;
+  if (
+    age >= FORCE_MS &&
+    (input.length >= MIN_FORCE_CHARS || output.length >= MIN_FORCE_CHARS)
+  ) {
     return true;
   }
   return false;
@@ -116,6 +150,7 @@ async function connectDirection(
   target: Lang,
   onSeal: (dir: Direction) => void,
   isRunning: () => boolean,
+  onChange?: (dir: Direction) => void,
 ): Promise<Direction> {
   const dir: Partial<Direction> & {
     target: Lang;
@@ -201,6 +236,8 @@ async function connectDirection(
           );
         }
 
+        onChange?.(dir as Direction);
+
         if (shouldForceSeal(dir as Direction)) {
           if (dir.settleTimer) {
             clearTimeout(dir.settleTimer);
@@ -228,7 +265,7 @@ async function connectDirection(
 }
 
 export const geminiEngine: TranslationEngine = {
-  async start(sink: FinalSink) {
+  async start(sink: EngineSink, _opts?: EngineStartOpts) {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       throw new Error("GEMINI_API_KEY is required for ENGINE=gemini");
@@ -238,8 +275,32 @@ export const geminiEngine: TranslationEngine = {
     let pcm: PcmStream | undefined;
     let stopped = false;
     let lastEmit = { en: "", th: "", at: 0 };
+    let lastDraft = { en: "", th: "", at: 0 };
     const directions: Direction[] = [];
     const isRunning = () => !stopped;
+
+    const publishDraft = (dir: Direction) => {
+      if (!sink.draft) return;
+      const pair = pairForBoard(dir);
+      if (!pair) return;
+      const now = Date.now();
+      if (
+        pair.text.en === lastDraft.en &&
+        pair.text.th === lastDraft.th
+      ) {
+        return;
+      }
+      if (now - lastDraft.at < DRAFT_MIN_MS) return;
+      lastDraft = { en: pair.text.en, th: pair.text.th, at: now };
+      try {
+        sink.draft(pair.text);
+      } catch (err) {
+        console.error(
+          "gemini skipped draft:",
+          err instanceof Error ? err.message : err,
+        );
+      }
+    };
 
     const flush = (dir: Direction) => {
       const pair = pairForBoard(dir);
@@ -265,8 +326,9 @@ export const geminiEngine: TranslationEngine = {
       }
 
       try {
-        sink(utterance(pair.source, pair.text));
+        sink.final(utterance(pair.source, pair.text));
         lastEmit = { en: pair.text.en, th: pair.text.th, at: now };
+        lastDraft = { en: "", th: "", at: 0 };
         console.log(
           `gemini block ${pair.source}: en=${JSON.stringify(pair.text.en)} th=${JSON.stringify(pair.text.th)}`,
         );
@@ -281,8 +343,8 @@ export const geminiEngine: TranslationEngine = {
 
     try {
       directions.push(
-        await connectDirection(ai, "th", flush, isRunning),
-        await connectDirection(ai, "en", flush, isRunning),
+        await connectDirection(ai, "th", flush, isRunning, publishDraft),
+        await connectDirection(ai, "en", flush, isRunning, publishDraft),
       );
     } catch (err) {
       for (const dir of directions) {
