@@ -18,6 +18,26 @@ const SAMPLE_RATE = 16000;
 /** 100 ms of mono s16le at 16 kHz. */
 const CHUNK_BYTES = SAMPLE_RATE * 2 * 0.1;
 
+type LevelListener = (level: number) => void;
+
+let levelListener: LevelListener | undefined;
+
+/** One listener receives the RMS (0..1) of every 100 ms chunk any capture reads. */
+export function setLevelListener(fn: LevelListener | undefined): void {
+  levelListener = fn;
+}
+
+/** RMS of s16le samples, normalized so full scale is 1. */
+function rms(chunk: Buffer): number {
+  let sum = 0;
+  const samples = chunk.length / 2;
+  for (let i = 0; i < chunk.length; i += 2) {
+    const sample = chunk.readInt16LE(i) / 32768;
+    sum += sample * sample;
+  }
+  return Math.min(1, Math.sqrt(sum / samples));
+}
+
 async function* readChunks(
   stream: Readable,
   onClose: () => void,
@@ -29,6 +49,7 @@ async function* readChunks(
       while (pending.length >= CHUNK_BYTES) {
         const chunk = pending.subarray(0, CHUNK_BYTES);
         pending = pending.subarray(CHUNK_BYTES);
+        levelListener?.(rms(chunk));
         yield new Uint8Array(chunk);
       }
     }

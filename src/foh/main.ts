@@ -1,4 +1,4 @@
-import { decode, type Phase } from "../shared/board-event.ts";
+import { decode } from "../shared/board-event.ts";
 
 type ControlState = {
   running: boolean;
@@ -6,7 +6,8 @@ type ControlState = {
   engine: string;
   audioDevice: string;
   model: string;
-  source?: string;
+  source: Lang;
+  pauseLength: PauseLength;
 };
 
 type DevicesPayload = {
@@ -19,6 +20,12 @@ type ModelsPayload = {
   current: string;
 };
 
+type PhrasesPayload = {
+  phrases: { en: string[]; th: string[] };
+  /** Phrase lists bias the live engines; rehearsal ignores them. */
+  enabled: boolean;
+};
+
 type DeskBlock = {
   seq: number;
   en: string;
@@ -26,14 +33,42 @@ type DeskBlock = {
 };
 
 type DeskState = {
-  phase: Phase;
   blocks: DeskBlock[];
   /** Live open paragraph (grows until sealed). */
   draft: { en: string; th: string } | null;
 };
 
 type Lang = "en" | "th";
-type Screen = "setup" | "session";
+
+/** Azure only: `short` seals blocks on shorter pauses. */
+type PauseLength = "normal" | "short";
+
+/** What the desk shows. The transcript lives in `desk`; `ended` keeps it. */
+type View =
+  | { kind: "setup" }
+  | { kind: "connecting" }
+  | { kind: "failed"; message: string }
+  | { kind: "live" }
+  | { kind: "ended" };
+
+/** `split`: both languages side by side. `target`: the translation alone, stage-sized. */
+type Layout = "split" | "target";
+
+const LAYOUT_KEY = "foh-layout";
+const PAUSE_KEY = "foh-pause-length";
+const TEXT_SIZE_KEY = "foh-text-size";
+/** Caption scale (CSS `--caption-scale`), stepped by − / + in ⚙. */
+const TEXT_SCALE = { min: 0.5, max: 3, step: 0.1 } as const;
+const textSmaller = document.getElementById("text-smaller") as HTMLButtonElement;
+const textBigger = document.getElementById("text-bigger") as HTMLButtonElement;
+const textSizeValue = document.getElementById("text-size-value") as HTMLButtonElement;
+const themeSelect = document.getElementById("theme-select") as HTMLSelectElement;
+/** `AZURE_MODEL.id` in src/models.ts: the only engine that reads the pause length. */
+const AZURE_ENGINE_ID = "azure-speech-translation";
+
+/** Meter range in dBFS: room noise sits near the floor, loud speech near the ceiling. */
+const METER_FLOOR_DB = -55;
+const METER_CEIL_DB = -10;
 
 const deskEl = document.querySelector(".desk") as HTMLElement;
 const paneEn = document.getElementById("pane-en") as HTMLElement;
@@ -48,7 +83,16 @@ const modelSetup = document.getElementById("model-setup") as HTMLSelectElement;
 const modelSession = document.getElementById(
   "model-session",
 ) as HTMLSelectElement;
+const pauseSetup = document.getElementById("pause-setup") as HTMLSelectElement;
+const pauseSession = document.getElementById(
+  "pause-session",
+) as HTMLSelectElement;
+const pauseFields = [
+  ...document.querySelectorAll<HTMLElement>("[data-pause-field]"),
+];
 const themeBtn = document.getElementById("theme") as HTMLButtonElement;
+const layoutBtn = document.getElementById("layout") as HTMLButtonElement;
+const barToggle = document.getElementById("bar-toggle") as HTMLButtonElement;
 const langPill = document.getElementById("lang-pill") as HTMLButtonElement;
 const langPillText = document.getElementById(
   "lang-pill-text",
@@ -56,21 +100,122 @@ const langPillText = document.getElementById(
 const langLeft = document.getElementById("lang-left") as HTMLSelectElement;
 const langRight = document.getElementById("lang-right") as HTMLSelectElement;
 const swapBtn = document.getElementById("swap") as HTMLButtonElement;
-const statusEl = document.getElementById("status") as HTMLParagraphElement;
 const errorEl = document.getElementById("error") as HTMLParagraphElement;
 const setupEl = document.getElementById("setup") as HTMLElement;
 const sessionEl = document.getElementById("session") as HTMLElement;
+const overlayEl = document.getElementById("overlay") as HTMLElement;
+const overlaySpinner = document.getElementById("overlay-spinner") as HTMLElement;
+const overlayTitle = document.getElementById(
+  "overlay-title",
+) as HTMLParagraphElement;
+const overlayDetail = document.getElementById(
+  "overlay-detail",
+) as HTMLParagraphElement;
+const overlayActions = document.getElementById("overlay-actions") as HTMLElement;
+const retryBtn = document.getElementById("retry") as HTMLButtonElement;
+const resumeBtn = document.getElementById("resume") as HTMLButtonElement;
+const endedEl = document.getElementById("ended") as HTMLElement;
+const settingsPop = document.getElementById("settings") as HTMLElement;
+const goBackButtons = [
+  ...document.querySelectorAll<HTMLButtonElement>("[data-go-back]"),
+];
+const phrasesDialog = document.getElementById(
+  "phrases-dialog",
+) as HTMLDialogElement;
+const phrasesForm = document.getElementById("phrases-form") as HTMLFormElement;
+const phrasesEn = document.getElementById("phrases-en") as HTMLTextAreaElement;
+const phrasesTh = document.getElementById("phrases-th") as HTMLTextAreaElement;
+const phrasesCancel = document.getElementById(
+  "phrases-cancel",
+) as HTMLButtonElement;
+const phrasesSave = document.getElementById("phrases-save") as HTMLButtonElement;
+const phrasesButtons = [
+  ...document.querySelectorAll<HTMLButtonElement>("[data-phrases-open]"),
+];
 
 let busy = false;
-let running = false;
-let desk: DeskState = { phase: "down", blocks: [], draft: null };
+let view: View = { kind: "setup" };
+let desk: DeskState = { blocks: [], draft: null };
 let order: "en-th" | "th-en" = "en-th";
+let phrases: PhrasesPayload = { phrases: { en: [], th: [] }, enabled: false };
+let layout: Layout = savedLayout();
+let pauseLength: PauseLength = savedPauseLength();
+/** Not saved: a refresh always brings the bar back. */
+let barHidden = false;
+
+/** Desk preferences live in localStorage, which throws in some private modes. */
+function recall(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function remember(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* preference just won't persist */
+  }
+}
+
+function savedLayout(): Layout {
+  return recall(LAYOUT_KEY) === "target" ? "target" : "split";
+}
+
+function savedPauseLength(): PauseLength {
+  return recall(PAUSE_KEY) === "short" ? "short" : "normal";
+}
+
+function setPauseLength(next: PauseLength): void {
+  pauseLength = next;
+  remember(PAUSE_KEY, next);
+  paint();
+}
+
+let textScale = 1;
+
+/** Clamp to the allowed range and snap to whole steps (avoids 1.2000000002). */
+function normalizeTextScale(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  const clamped = Math.min(TEXT_SCALE.max, Math.max(TEXT_SCALE.min, value));
+  return Math.round(clamped / TEXT_SCALE.step) * TEXT_SCALE.step;
+}
+
+function savedTextScale(): number {
+  const raw = recall(TEXT_SIZE_KEY);
+  return raw === null ? 1 : normalizeTextScale(Number(raw));
+}
+
+function setTextScale(next: number): void {
+  textScale = normalizeTextScale(next);
+  document.documentElement.style.setProperty("--caption-scale", String(textScale));
+  textSizeValue.textContent = `${Math.round(textScale * 100)}%`;
+  textSmaller.disabled = textScale <= TEXT_SCALE.min + 1e-9;
+  textBigger.disabled = textScale >= TEXT_SCALE.max - 1e-9;
+  remember(TEXT_SIZE_KEY, String(textScale));
+}
+
+function setLayout(next: Layout): void {
+  layout = next;
+  remember(LAYOUT_KEY, next);
+  paint();
+}
+
+function setBarHidden(next: boolean): void {
+  barHidden = next;
+  paint();
+}
 
 function theme(): "light" | "dark" {
-  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  const chosen = document.documentElement.dataset.theme;
+  if (chosen === "dark" || chosen === "light") return chosen;
+  return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 function paintThemeButton(): void {
+  themeSelect.value = theme();
   themeBtn.title = theme() === "dark" ? "Switch to light" : "Switch to dark";
   themeBtn.setAttribute(
     "aria-label",
@@ -80,11 +225,7 @@ function paintThemeButton(): void {
 
 function setTheme(next: "light" | "dark"): void {
   document.documentElement.dataset.theme = next;
-  try {
-    localStorage.setItem("foh-theme", next);
-  } catch {
-    /* ignore */
-  }
+  remember("foh-theme", next);
   paintThemeButton();
 }
 
@@ -98,37 +239,123 @@ function showError(message: string | null): void {
   errorEl.textContent = message;
 }
 
-function showStatus(message: string | null): void {
-  if (!message) {
-    statusEl.hidden = true;
-    statusEl.textContent = "";
-    return;
-  }
-  statusEl.hidden = false;
-  statusEl.textContent = message;
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
-function paintScreen(nextRunning: boolean): void {
-  running = nextRunning;
-  const screen: Screen = nextRunning ? "session" : "setup";
+/** Center text over the desk area, or null to show the caption panes. */
+function overlayFor(
+  current: View,
+): { spinner: boolean; title: string; detail?: string } | null {
+  switch (current.kind) {
+    case "setup":
+    case "ended":
+      return null;
+    case "connecting":
+      return { spinner: true, title: "Connecting" };
+    case "failed":
+      return { spinner: false, title: "Couldn't connect", detail: current.message };
+    case "live":
+      return desk.blocks.length === 0 && desk.draft === null
+        ? { spinner: false, title: "You can start speaking now..." }
+        : null;
+    default: {
+      const _exhaustive: never = current;
+      return _exhaustive;
+    }
+  }
+}
+
+/** Perceptual meter fill (0..1) from linear RMS: speech spans most of the dB range. */
+function meterFill(rms: number): number {
+  if (rms <= 0) return 0;
+  const db = 20 * Math.log10(rms);
+  const fill = (db - METER_FLOOR_DB) / (METER_CEIL_DB - METER_FLOOR_DB);
+  return Math.min(1, Math.max(0, fill));
+}
+
+/** Drives the green ring around the stop button. */
+function paintMeter(rms: number): void {
+  micSession.style.setProperty("--level", meterFill(rms).toFixed(3));
+}
+
+/** Map `view` (plus whether the desk is empty) onto the DOM. */
+function paint(): void {
+  const kind = view.kind;
+  const screen = kind === "setup" ? "setup" : "session";
   document.body.dataset.screen = screen;
+  document.body.dataset.view = kind;
   setupEl.hidden = screen !== "setup";
   sessionEl.hidden = screen !== "session";
-  micSetup.disabled = busy || nextRunning;
-  micSession.disabled = busy || !nextRunning;
+
+  const overlay = overlayFor(view);
+  overlayEl.hidden = overlay === null;
+  sessionEl.dataset.overlay = overlay ? "on" : "off";
+  if (overlay) {
+    overlaySpinner.hidden = !overlay.spinner;
+    overlayTitle.textContent = overlay.title;
+    overlayDetail.hidden = overlay.detail === undefined;
+    overlayDetail.textContent = overlay.detail ?? "";
+  }
+  overlayActions.hidden = kind !== "failed";
+
+  const engineRunning = kind === "connecting" || kind === "live";
+  micSession.hidden = !engineRunning;
+  endedEl.hidden = kind !== "ended";
+  if (kind !== "live") paintMeter(0);
+  if (
+    (screen === "setup" || barHidden) &&
+    settingsPop.matches(":popover-open")
+  ) {
+    settingsPop.hidePopover();
+  }
+
+  deskEl.dataset.layout = layout;
+  layoutBtn.setAttribute("aria-pressed", String(layout === "target"));
+  layoutBtn.title =
+    layout === "target" ? "Show both languages" : "Show the translation only";
+  document.body.dataset.bar = barHidden ? "hidden" : "shown";
+  barToggle.setAttribute("aria-pressed", String(barHidden));
+  barToggle.title = barHidden ? "Show controls" : "Hide controls";
+
+  micSetup.disabled = busy;
+  micSession.disabled = busy || kind !== "live";
+  retryBtn.disabled = busy;
+  resumeBtn.disabled = busy;
+  for (const btn of goBackButtons) btn.disabled = busy;
   deviceSetup.disabled = busy;
   deviceSession.disabled = busy;
-  modelSetup.disabled = busy || nextRunning;
-  modelSession.disabled = busy || nextRunning;
+  modelSetup.disabled = busy || engineRunning;
+  modelSession.disabled = busy || engineRunning;
+  modelSession.title = engineRunning ? "Stop the session to change engine" : "";
+  const pauseApplies = modelSetup.value === AZURE_ENGINE_ID;
+  for (const select of [pauseSetup, pauseSession]) {
+    select.value = pauseLength;
+    select.disabled = busy || !pauseApplies;
+  }
+  for (const field of pauseFields) {
+    field.title = pauseApplies ? "" : "Azure only";
+  }
+  paintPhrases();
 }
 
-function paintControl(state: ControlState): void {
-  paintScreen(state.running);
-  showStatus(
-    state.running
-      ? `${state.model} · ${state.phase} · mic ${state.audioDevice}`
-      : null,
-  );
+function setView(next: View): void {
+  view = next;
+  paint();
+}
+
+function paintPhrases(): void {
+  const total = phrases.phrases.en.length + phrases.phrases.th.length;
+  for (const btn of phrasesButtons) {
+    btn.disabled = busy || !phrases.enabled;
+    btn.title = phrases.enabled ? "" : "Not available in rehearsal";
+    const count = btn.querySelector<HTMLElement>(".phrases-count");
+    if (count) {
+      count.hidden = total === 0;
+      count.textContent = String(total);
+    }
+  }
+  phrasesSave.disabled = busy;
 }
 
 function blockNode(
@@ -161,51 +388,78 @@ function paintDesk(): void {
   }
   paneEn.replaceChildren(enFrag);
   paneTh.replaceChildren(thFrag);
+  pinToBottom();
+  // The "start speaking" overlay depends on whether the desk is empty.
+  paint();
+}
+
+/** Keep the newest line in view. */
+function pinToBottom(): void {
   paneEn.scrollTop = paneEn.scrollHeight;
   paneTh.scrollTop = paneTh.scrollHeight;
 }
 
 function clearDesk(): void {
-  desk = { phase: "down", blocks: [], draft: null };
+  desk = { blocks: [], draft: null };
   paintDesk();
 }
 
+/** Drafts land only while a session is starting or live. */
+function acceptsDrafts(): boolean {
+  return view.kind === "connecting" || view.kind === "live";
+}
+
+/** `ended` still takes sealed lines: Gemini seals its last paragraph after the hub reports down. */
+function acceptsBlocks(): boolean {
+  return acceptsDrafts() || view.kind === "ended";
+}
+
 function applyEvent(raw: string): void {
+  let event;
   try {
-    const event = decode(raw);
-    if (event.kind === "status") {
-      desk = { ...desk, phase: event.phase };
-      if (event.phase === "down") {
-        clearDesk();
+    event = decode(raw);
+  } catch {
+    return; // Skip a bad frame.
+  }
+  switch (event.kind) {
+    case "status":
+      // Hub stopped elsewhere (another tab, a restart): keep the transcript.
+      // Our own Stop and the restarts we drive run while busy.
+      if (event.phase === "down" && view.kind === "live" && !busy) {
+        setView({ kind: "ended" });
       }
       return;
-    }
-    if (!running) return;
-    if (event.kind === "draft") {
+    case "level":
+      if (view.kind === "live") paintMeter(event.level);
+      return;
+    case "draft":
+      if (!acceptsDrafts()) return;
       desk = {
         ...desk,
-        draft: event.text
-          ? { en: event.text.en, th: event.text.th }
-          : null,
+        draft: event.text ? { en: event.text.en, th: event.text.th } : null,
       };
       paintDesk();
       return;
+    case "block": {
+      if (!acceptsBlocks()) return;
+      const last = desk.blocks.at(-1)?.seq ?? 0;
+      if (event.seq === last) return;
+      const next: DeskBlock = {
+        seq: event.seq,
+        en: event.text.en,
+        th: event.text.th,
+      };
+      desk =
+        event.seq < last
+          ? { blocks: [next], draft: null }
+          : { blocks: [...desk.blocks, next], draft: null };
+      paintDesk();
+      return;
     }
-    const last = desk.blocks.at(-1)?.seq ?? 0;
-    if (event.seq === last) return;
-    const next: DeskBlock = {
-      seq: event.seq,
-      en: event.text.en,
-      th: event.text.th,
-    };
-    if (event.seq < last) {
-      desk = { ...desk, blocks: [next], draft: null };
-    } else {
-      desk = { ...desk, blocks: [...desk.blocks, next], draft: null };
+    default: {
+      const _exhaustive: never = event;
+      return _exhaustive;
     }
-    paintDesk();
-  } catch {
-    // Skip a bad frame.
   }
 }
 
@@ -273,8 +527,6 @@ function fillModels(payload: ModelsPayload): void {
   }));
   fillSelect(modelSetup, options, payload.current);
   fillSelect(modelSession, options, payload.current);
-  modelSetup.disabled = busy || running;
-  modelSession.disabled = busy || running;
 }
 
 function syncPair(
@@ -284,40 +536,37 @@ function syncPair(
   to.value = from.value;
 }
 
-async function refresh(): Promise<void> {
-  const [state, devices, models] = await Promise.all([
+/** Reload selects and phrases. The view is ours, not the hub's. */
+async function refresh(): Promise<ControlState> {
+  const [state, devices, models, nextPhrases] = await Promise.all([
     api<ControlState>("/api/control"),
     api<DevicesPayload>("/api/audio/devices"),
     api<ModelsPayload>("/api/models"),
+    api<PhrasesPayload>("/api/phrases"),
   ]);
   fillDevices(devices);
   fillModels(models);
-  paintControl(state);
+  phrases = nextPhrases;
+  paint();
+  return state;
 }
 
 async function withBusy(action: () => Promise<void>): Promise<void> {
   if (busy) return;
   busy = true;
-  paintScreen(running);
+  paint();
   showError(null);
   try {
     await action();
   } catch (err) {
-    showError(err instanceof Error ? err.message : String(err));
+    showError(errorMessage(err));
   } finally {
     busy = false;
+    paint();
     try {
       await refresh();
     } catch (err) {
-      showError(err instanceof Error ? err.message : String(err));
-      paintControl({
-        running: false,
-        phase: "down",
-        engine: "?",
-        audioDevice: deviceSetup.value || "0",
-        model: modelSetup.value || "?",
-        source: sourceFromOrder(),
-      });
+      showError(errorMessage(err));
     }
   }
 }
@@ -350,8 +599,10 @@ function syncLangPair(changed: "left" | "right"): void {
   paintOrder();
 }
 
+/** Copy what the pane shows, including the open paragraph. */
 function copyPane(lang: "en" | "th"): void {
   const lines = desk.blocks.map((block) => block[lang]);
+  if (desk.draft) lines.push(desk.draft[lang]);
   void navigator.clipboard.writeText(lines.join("\n\n")).catch(() => {
     showError("Clipboard unavailable");
   });
@@ -368,30 +619,60 @@ async function pushDirection(): Promise<void> {
   });
 }
 
-function startSession(): void {
+/** setup | failed → connecting → live | failed. The session screen shows at once. */
+/** `keepText` resumes after Stop: new captions continue below the kept transcript. */
+function startSession(keepText = false): void {
+  if (busy) return;
+  if (!keepText) clearDesk();
+  setView({ kind: "connecting" });
   void withBusy(async () => {
-    // Sync Engine dropdown → server mode before Start (avoids blank fixture
-    // when the UI shows Azure/Gemini but mode was still rehearsal).
-    const engineId = modelSetup.value;
-    if (engineId) {
-      await api("/api/model", {
+    try {
+      // Sync Engine dropdown → server mode before Start (avoids blank fixture
+      // when the UI shows Azure/Gemini but mode was still rehearsal).
+      const engineId = modelSetup.value;
+      if (engineId) {
+        await api("/api/model", {
+          method: "POST",
+          body: JSON.stringify({ id: engineId }),
+        });
+      }
+      // Fixed source from FOH direction: both engines translate one way.
+      await api("/api/control/start", {
         method: "POST",
-        body: JSON.stringify({ id: engineId }),
+        body: JSON.stringify({ source: sourceFromOrder(), pauseLength }),
       });
+      setView({ kind: "live" });
+    } catch (err) {
+      setView({ kind: "failed", message: errorMessage(err) });
     }
-    clearDesk();
-    // Fixed Azure source from FOH direction so interim drafts work.
-    await api("/api/control/start", {
-      method: "POST",
-      body: JSON.stringify({ source: sourceFromOrder() }),
-    });
   });
 }
 
+/**
+ * live → ended, transcript kept. Stays live (busy) until the hub stops, so a
+ * final line the engine flushes on stop still lands on the desk.
+ */
 function stopSession(): void {
+  if (view.kind !== "live") return;
   void withBusy(async () => {
     await api("/api/control/stop", { method: "POST" });
+    setView({ kind: "ended" });
+  });
+}
+
+/** ended | failed → setup, desk cleared. */
+function goBack(): void {
+  if (busy) return;
+  clearDesk();
+  setView({ kind: "setup" });
+}
+
+/** Direction changes restart a live engine; elsewhere they only reorder panes. */
+function pushDirectionIfLive(): void {
+  if (view.kind !== "live") return;
+  void withBusy(async () => {
     clearDesk();
+    await pushDirection();
   });
 }
 
@@ -399,13 +680,38 @@ themeBtn.addEventListener("click", () => {
   setTheme(theme() === "dark" ? "light" : "dark");
 });
 
-micSetup.addEventListener("click", () => {
-  if (!running) startSession();
+layoutBtn.addEventListener("click", () => {
+  setLayout(layout === "split" ? "target" : "split");
 });
 
-micSession.addEventListener("click", () => {
-  if (running) stopSession();
+barToggle.addEventListener("click", () => {
+  setBarHidden(!barHidden);
 });
+
+// Layout, bar, window, and full-screen changes resize the panes.
+const paneResize = new ResizeObserver(pinToBottom);
+paneResize.observe(paneEn);
+paneResize.observe(paneTh);
+void document.fonts.ready.then(pinToBottom);
+
+micSetup.addEventListener("click", () => {
+  if (view.kind === "setup") startSession();
+});
+
+micSession.addEventListener("click", stopSession);
+
+// The desk is already empty unless this retry follows a Resume.
+retryBtn.addEventListener("click", () => {
+  if (view.kind === "failed") startSession(true);
+});
+
+resumeBtn.addEventListener("click", () => {
+  if (view.kind === "ended") startSession(true);
+});
+
+for (const btn of goBackButtons) {
+  btn.addEventListener("click", goBack);
+}
 
 deviceSetup.addEventListener("change", () => {
   syncPair(deviceSetup, deviceSession);
@@ -451,45 +757,70 @@ modelSession.addEventListener("change", () => {
   });
 });
 
+/** A live Azure session restarts with the new pause length; otherwise Start sends it. */
+function changePauseLength(select: HTMLSelectElement): void {
+  const next: PauseLength = select.value === "short" ? "short" : "normal";
+  setPauseLength(next);
+  if (view.kind !== "live") return;
+  void withBusy(async () => {
+    await api("/api/pause-length", {
+      method: "POST",
+      body: JSON.stringify({ pauseLength: next }),
+    });
+  });
+}
+
+pauseSetup.addEventListener("change", () => changePauseLength(pauseSetup));
+pauseSession.addEventListener("change", () => changePauseLength(pauseSession));
+
 swapBtn.addEventListener("click", () => {
   order = order === "en-th" ? "th-en" : "en-th";
   paintOrder();
-  if (running) {
-    void withBusy(async () => {
-      clearDesk();
-      await pushDirection();
-    });
-  }
+  pushDirectionIfLive();
 });
 
 langLeft.addEventListener("change", () => {
   syncLangPair("left");
-  if (running) {
-    void withBusy(async () => {
-      clearDesk();
-      await pushDirection();
-    });
-  }
+  pushDirectionIfLive();
 });
 langRight.addEventListener("change", () => {
   syncLangPair("right");
-  if (running) {
-    void withBusy(async () => {
-      clearDesk();
-      await pushDirection();
-    });
-  }
+  pushDirectionIfLive();
 });
 
 langPill.addEventListener("click", () => {
   order = order === "en-th" ? "th-en" : "en-th";
   paintOrder();
-  if (running) {
-    void withBusy(async () => {
-      clearDesk();
-      await pushDirection();
+  pushDirectionIfLive();
+});
+
+for (const btn of phrasesButtons) {
+  btn.addEventListener("click", () => {
+    phrasesEn.value = phrases.phrases.en.join("\n");
+    phrasesTh.value = phrases.phrases.th.join("\n");
+    phrasesDialog.showModal();
+  });
+}
+
+phrasesCancel.addEventListener("click", () => {
+  phrasesDialog.close();
+});
+
+phrasesForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  // The hub trims, drops blank lines, and dedupes.
+  const body = JSON.stringify({
+    en: phrasesEn.value.split("\n"),
+    th: phrasesTh.value.split("\n"),
+  });
+  void withBusy(async () => {
+    const saved = await api<PhrasesPayload>("/api/phrases", {
+      method: "PUT",
+      body,
     });
-  }
+    phrases = { phrases: saved.phrases, enabled: saved.enabled };
+    phrasesDialog.close();
+  });
 });
 
 for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
@@ -501,8 +832,31 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
 
 paintThemeButton();
 paintOrder();
-paintScreen(false);
+paint();
 connect();
-void refresh().catch((err) => {
-  showError(err instanceof Error ? err.message : String(err));
+// Page load: a hub that is already running opens straight into the live desk.
+void refresh()
+  .then((state) => {
+    if (state.running && view.kind === "setup") {
+      // Join the hub's direction so the target layout shows the translation.
+      order = state.source === "th" ? "th-en" : "en-th";
+      paintOrder();
+      // A hub from before Pause length existed sends none.
+      setPauseLength(state.pauseLength === "short" ? "short" : "normal");
+      setView({ kind: "live" });
+    }
+  })
+  .catch((err) => {
+    showError(errorMessage(err));
+  });
+
+textSmaller.addEventListener("click", () => setTextScale(textScale - TEXT_SCALE.step));
+textBigger.addEventListener("click", () => setTextScale(textScale + TEXT_SCALE.step));
+textSizeValue.addEventListener("click", () => setTextScale(1));
+
+themeSelect.addEventListener("change", () => {
+  setTheme(themeSelect.value === "dark" ? "dark" : "light");
 });
+
+setTextScale(savedTextScale());
+paintThemeButton();

@@ -9,7 +9,7 @@ import type { BothLangs } from "./engine.ts";
 import {
   draft as draftEvent,
   encode,
-  parseLang,
+  level as levelEvent,
   seal,
   status,
   type BoardEvent,
@@ -20,6 +20,8 @@ export type Hub = {
   commit(utterance: Utterance): void;
   /** Push / clear the live open paragraph (desk only). */
   draft(text: BothLangs | null): void;
+  /** Mic RMS (0..1) for the desk meter; throttled to 10 per second. */
+  level(value: number): void;
   phase(phase: Phase): void;
   getPhase(): Phase;
   listen(port: number, host: string): Promise<void>;
@@ -33,6 +35,7 @@ type Client = {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BOARD_ROOT = path.resolve(__dirname, "../dist/board");
 const FOH_ROOT = path.resolve(__dirname, "../dist/foh");
+const LEVEL_INTERVAL_MS = 100;
 
 function contentType(filePath: string): string {
   if (filePath.endsWith(".js")) return "text/javascript; charset=utf-8";
@@ -68,6 +71,7 @@ export function createHub(opts: { control: Control }): Hub {
   const { control } = opts;
   let nextSeq = 0;
   let currentPhase: Phase = "down";
+  let lastLevelAt = 0;
   const clients = new Set<Client>();
   let server: http.Server | undefined;
   let wss: WebSocketServer | undefined;
@@ -115,6 +119,13 @@ export function createHub(opts: { control: Control }): Hub {
 
     draft(text) {
       broadcast(draftEvent(text));
+    },
+
+    level(value) {
+      const now = Date.now();
+      if (now - lastLevelAt < LEVEL_INTERVAL_MS) return;
+      lastLevelAt = now;
+      broadcast(levelEvent(value));
     },
 
     phase(next) {
@@ -202,12 +213,6 @@ export function createHub(opts: { control: Control }): Hub {
         server.on("upgrade", (req, socket, head) => {
           const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
           if (url.pathname !== "/ws") {
-            socket.destroy();
-            return;
-          }
-          const lang = parseLang(url.searchParams.get("lang"));
-          if (!lang) {
-            socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
             socket.destroy();
             return;
           }
