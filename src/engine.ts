@@ -34,6 +34,8 @@ export type EngineStartOpts = {
   /** Phrase list for `source` only (names, sponsors, jargon). Both engines bias recognition to it. */
   phrases?: readonly string[];
   pauseLength?: PauseLength;
+  /** Azure only: cut long speech at a pause (force-seal). Defaults to true. */
+  forceSeal?: boolean;
 };
 
 export type TranslationEngine = {

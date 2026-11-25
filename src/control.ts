@@ -32,6 +32,7 @@ export type ControlState = {
   model: string;
   source: Lang;
   pauseLength: PauseLength;
+  forceSeal: boolean;
 };
 
 export type Control = {
@@ -42,6 +43,7 @@ export type Control = {
   setModel(id: string): Promise<void>;
   setSource(source: Lang): Promise<void>;
   setPauseLength(pauseLength: PauseLength): Promise<void>;
+  setForceSeal(forceSeal: boolean): Promise<void>;
   setPhrases(raw: unknown): Promise<void>;
   handle(
     req: IncomingMessage,
@@ -108,6 +110,7 @@ export function createControl(opts: {
   let mode: Mode = opts.mode;
   let sourceLang: Lang = "en";
   let pauseLength: PauseLength = "normal";
+  let forceSeal = true;
   let running = false;
   let starting = false;
   let stopFixture: (() => void) | undefined;
@@ -128,6 +131,7 @@ export function createControl(opts: {
         model: currentChoiceForMode(mode),
         source: sourceLang,
         pauseLength,
+        forceSeal,
       };
     },
 
@@ -153,7 +157,12 @@ export function createControl(opts: {
             final: (utterance) => hub.commit(utterance),
             draft: (text) => hub.draft(text),
           },
-          { source: sourceLang, phrases: phrases[sourceLang], pauseLength },
+          {
+            source: sourceLang,
+            phrases: phrases[sourceLang],
+            pauseLength,
+            forceSeal,
+          },
         );
         hub.phase("live");
         running = true;
@@ -278,6 +287,20 @@ export function createControl(opts: {
       }
     },
 
+    /** Only Azure reads it, so only a live Azure session restarts. */
+    async setForceSeal(next: boolean) {
+      if (forceSeal === next) return;
+      const restart = running && mode.kind === "engine" && mode.id === "azure";
+      if (restart) {
+        await control.stop();
+      }
+      forceSeal = next;
+      console.log(`force-seal ${forceSeal ? "on" : "off"}`);
+      if (restart) {
+        await control.start();
+      }
+    },
+
     async setPhrases(raw: unknown) {
       const next = parsePhraseLists(raw);
       await savePhraseLists(PHRASES_FILE, next);
@@ -319,6 +342,14 @@ export function createControl(opts: {
           ) {
             pauseLength = body.pauseLength;
           }
+          if (
+            typeof body === "object" &&
+            body !== null &&
+            "forceSeal" in body &&
+            typeof body.forceSeal === "boolean"
+          ) {
+            forceSeal = body.forceSeal;
+          }
           await control.start();
           sendJson(res, 200, control.state());
           return true;
@@ -354,6 +385,22 @@ export function createControl(opts: {
             return true;
           }
           await control.setPauseLength(body.pauseLength);
+          sendJson(res, 200, control.state());
+          return true;
+        }
+
+        if (req.method === "POST" && url.pathname === "/api/force-seal") {
+          const body = await readJsonBody(req);
+          if (
+            typeof body !== "object" ||
+            body === null ||
+            !("forceSeal" in body) ||
+            typeof body.forceSeal !== "boolean"
+          ) {
+            sendJson(res, 400, { error: "forceSeal must be true or false" });
+            return true;
+          }
+          await control.setForceSeal(body.forceSeal);
           sendJson(res, 200, control.state());
           return true;
         }

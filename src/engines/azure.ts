@@ -198,6 +198,8 @@ export const azureEngine: TranslationEngine = {
     const source: Lang = opts?.source === "th" ? "th" : "en";
     const target = otherLang(source);
     const pauseLength: PauseLength = opts?.pauseLength ?? "normal";
+    /** Off: never cut long speech; Azure seals only at its own silence timeout. */
+    const cutLongSpeech = opts?.forceSeal ?? true;
 
     let pcm: PcmStream | undefined;
     let live: Connection | undefined;
@@ -511,7 +513,7 @@ export const azureEngine: TranslationEngine = {
 
     live = await open();
     console.log(
-      `azure recognizer open (fixed ${localeOf(source)} → ${target}, ${phrases.length} phrases, pause ${pauseLength})`,
+      `azure recognizer open (fixed ${localeOf(source)} → ${target}, ${phrases.length} phrases, pause ${pauseLength}, force-seal ${cutLongSpeech ? "on" : "off"})`,
     );
 
     try {
@@ -552,7 +554,8 @@ export const azureEngine: TranslationEngine = {
             continue;
           }
           const energies = frameEnergies(chunk);
-          const pause = live && openMs() >= PAUSE_HUNT_MS ? pauseEnd(energies) : undefined;
+          const pause =
+            cutLongSpeech && live && openMs() >= PAUSE_HUNT_MS ? pauseEnd(energies) : undefined;
           loudness.push(...energies);
           loudness.splice(0, Math.max(0, loudness.length - LOUDNESS_FRAMES));
           if (pause !== undefined) {
@@ -560,7 +563,7 @@ export const azureEngine: TranslationEngine = {
             continue;
           }
           feed(buf);
-          if (live && openMs() >= FORCE_SEAL_MS) held = [];
+          if (cutLongSpeech && live && openMs() >= FORCE_SEAL_MS) held = [];
         }
       } catch (err) {
         if (!stopped) {

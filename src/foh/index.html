@@ -113,11 +113,18 @@
           <span>Microphone</span>
           <select id="device-setup" aria-label="Audio input device"></select>
         </label>
-        <label class="field" data-pause-field>
+        <label class="field" data-azure-field>
           <span>Pause length</span>
           <select id="pause-setup" aria-label="Pause length">
             <option value="normal">Normal</option>
             <option value="short">Short (faster captions)</option>
+          </select>
+        </label>
+        <label class="field" data-azure-field>
+          <span>Split long sentences</span>
+          <select id="force-seal-setup" aria-label="Split long sentences">
+            <option value="on">On</option>
+            <option value="off">Off</option>
           </select>
         </label>
         <button type="button" class="phrases-btn" data-phrases-open>
@@ -364,11 +371,18 @@
           <span>Engine</span>
           <select id="model-session" aria-label="Translation engine"></select>
         </label>
-        <label class="field" data-pause-field>
+        <label class="field" data-azure-field>
           <span>Pause length</span>
           <select id="pause-session" aria-label="Pause length">
             <option value="normal">Normal</option>
             <option value="short">Short (faster captions)</option>
+          </select>
+        </label>
+        <label class="field" data-azure-field>
+          <span>Split long sentences</span>
+          <select id="force-seal-session" aria-label="Split long sentences">
+            <option value="on">On</option>
+            <option value="off">Off</option>
           </select>
         </label>
         <div class="field">
