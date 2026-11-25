@@ -8,6 +8,7 @@ type ControlState = {
   model: string;
   source: Lang;
   pauseLength: PauseLength;
+  forceSeal: boolean;
 };
 
 type DevicesPayload = {
@@ -56,6 +57,7 @@ type Layout = "split" | "target";
 
 const LAYOUT_KEY = "foh-layout";
 const PAUSE_KEY = "foh-pause-length";
+const FORCE_SEAL_KEY = "foh-force-seal";
 const TEXT_SIZE_KEY = "foh-text-size";
 /** Caption scale (CSS `--caption-scale`), stepped by − / + in ⚙. */
 const TEXT_SCALE = { min: 0.5, max: 3, step: 0.1 } as const;
@@ -63,7 +65,7 @@ const textSmaller = document.getElementById("text-smaller") as HTMLButtonElement
 const textBigger = document.getElementById("text-bigger") as HTMLButtonElement;
 const textSizeValue = document.getElementById("text-size-value") as HTMLButtonElement;
 const themeSelect = document.getElementById("theme-select") as HTMLSelectElement;
-/** `AZURE_MODEL.id` in src/models.ts: the only engine that reads the pause length. */
+/** `AZURE_MODEL.id` in src/models.ts: the only engine that reads pause length and force-seal. */
 const AZURE_ENGINE_ID = "azure-speech-translation";
 
 /** Meter range in dBFS: room noise sits near the floor, loud speech near the ceiling. */
@@ -87,8 +89,12 @@ const pauseSetup = document.getElementById("pause-setup") as HTMLSelectElement;
 const pauseSession = document.getElementById(
   "pause-session",
 ) as HTMLSelectElement;
-const pauseFields = [
-  ...document.querySelectorAll<HTMLElement>("[data-pause-field]"),
+const forceSealSetup = document.getElementById("force-seal-setup") as HTMLSelectElement;
+const forceSealSession = document.getElementById(
+  "force-seal-session",
+) as HTMLSelectElement;
+const azureFields = [
+  ...document.querySelectorAll<HTMLElement>("[data-azure-field]"),
 ];
 const themeBtn = document.getElementById("theme") as HTMLButtonElement;
 const layoutBtn = document.getElementById("layout") as HTMLButtonElement;
@@ -140,6 +146,8 @@ let order: "en-th" | "th-en" = "en-th";
 let phrases: PhrasesPayload = { phrases: { en: [], th: [] }, enabled: false };
 let layout: Layout = savedLayout();
 let pauseLength: PauseLength = savedPauseLength();
+/** Azure force-seal: cut speech that runs past 8-12 s at a pause. */
+let forceSeal = savedForceSeal();
 /** Not saved: a refresh always brings the bar back. */
 let barHidden = false;
 
@@ -171,6 +179,16 @@ function savedPauseLength(): PauseLength {
 function setPauseLength(next: PauseLength): void {
   pauseLength = next;
   remember(PAUSE_KEY, next);
+  paint();
+}
+
+function savedForceSeal(): boolean {
+  return recall(FORCE_SEAL_KEY) !== "off";
+}
+
+function setForceSeal(next: boolean): void {
+  forceSeal = next;
+  remember(FORCE_SEAL_KEY, next ? "on" : "off");
   paint();
 }
 
@@ -328,13 +346,17 @@ function paint(): void {
   modelSetup.disabled = busy || engineRunning;
   modelSession.disabled = busy || engineRunning;
   modelSession.title = engineRunning ? "Stop the session to change engine" : "";
-  const pauseApplies = modelSetup.value === AZURE_ENGINE_ID;
+  const azureApplies = modelSetup.value === AZURE_ENGINE_ID;
   for (const select of [pauseSetup, pauseSession]) {
     select.value = pauseLength;
-    select.disabled = busy || !pauseApplies;
+    select.disabled = busy || !azureApplies;
   }
-  for (const field of pauseFields) {
-    field.title = pauseApplies ? "" : "Azure only";
+  for (const select of [forceSealSetup, forceSealSession]) {
+    select.value = forceSeal ? "on" : "off";
+    select.disabled = busy || !azureApplies;
+  }
+  for (const field of azureFields) {
+    field.title = azureApplies ? "" : "Azure only";
   }
   paintPhrases();
 }
@@ -639,7 +661,7 @@ function startSession(keepText = false): void {
       // Fixed source from FOH direction: both engines translate one way.
       await api("/api/control/start", {
         method: "POST",
-        body: JSON.stringify({ source: sourceFromOrder(), pauseLength }),
+        body: JSON.stringify({ source: sourceFromOrder(), pauseLength, forceSeal }),
       });
       setView({ kind: "live" });
     } catch (err) {
@@ -773,6 +795,22 @@ function changePauseLength(select: HTMLSelectElement): void {
 pauseSetup.addEventListener("change", () => changePauseLength(pauseSetup));
 pauseSession.addEventListener("change", () => changePauseLength(pauseSession));
 
+/** A live Azure session restarts with the new setting; otherwise Start sends it. */
+function changeForceSeal(select: HTMLSelectElement): void {
+  const next = select.value !== "off";
+  setForceSeal(next);
+  if (view.kind !== "live") return;
+  void withBusy(async () => {
+    await api("/api/force-seal", {
+      method: "POST",
+      body: JSON.stringify({ forceSeal: next }),
+    });
+  });
+}
+
+forceSealSetup.addEventListener("change", () => changeForceSeal(forceSealSetup));
+forceSealSession.addEventListener("change", () => changeForceSeal(forceSealSession));
+
 swapBtn.addEventListener("click", () => {
   order = order === "en-th" ? "th-en" : "en-th";
   paintOrder();
@@ -843,6 +881,7 @@ void refresh()
       paintOrder();
       // A hub from before Pause length existed sends none.
       setPauseLength(state.pauseLength === "short" ? "short" : "normal");
+      setForceSeal(state.forceSeal !== false);
       setView({ kind: "live" });
     }
   })
