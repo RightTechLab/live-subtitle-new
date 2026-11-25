@@ -113,6 +113,17 @@
           <span>Microphone</span>
           <select id="device-setup" aria-label="Audio input device"></select>
         </label>
+        <label class="field" data-pause-field>
+          <span>Pause length</span>
+          <select id="pause-setup" aria-label="Pause length">
+            <option value="normal">Normal</option>
+            <option value="short">Short (faster captions)</option>
+          </select>
+        </label>
+        <button type="button" class="phrases-btn" data-phrases-open>
+          <span>Names &amp; terms</span>
+          <span class="phrases-count" hidden></span>
+        </button>
       </div>
 
       <div class="mic-wrap">
@@ -177,10 +188,30 @@
         </section>
       </div>
 
+      <div id="overlay" class="overlay" role="status" aria-live="polite" hidden>
+        <span id="overlay-spinner" class="spinner" aria-hidden="true"></span>
+        <p id="overlay-title" class="overlay-title"></p>
+        <p id="overlay-detail" class="overlay-detail" hidden></p>
+        <div id="overlay-actions" class="overlay-actions" hidden>
+          <button type="button" class="pill-btn back" data-go-back>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"
+              />
+            </svg>
+            Go Back
+          </button>
+          <button type="button" id="retry" class="pill-btn primary">
+            Try again
+          </button>
+        </div>
+      </div>
+
       <footer class="bar">
         <div class="bar-brand">
           <span class="brand-mark" aria-hidden="true"></span>
-          Live Translate
+          <span class="bar-brand-name">Live Translate</span>
         </div>
         <div class="bar-center">
           <button
@@ -194,16 +225,42 @@
               <path fill="currentColor" d="M6 6h12v12H6z" />
             </svg>
           </button>
+          <div id="ended" class="bar-ended" hidden>
+            <span class="ended-label">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"
+                />
+              </svg>
+              <span class="ended-text">Session ended</span>
+            </span>
+            <button type="button" class="pill-btn back" data-go-back>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"
+                />
+              </svg>
+              Go Back
+            </button>
+            <button
+              type="button"
+              id="resume"
+              class="pill-btn primary"
+              title="Start again and keep this transcript"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.49 6-3.31 6-6.72h-1.7z"
+                />
+              </svg>
+              Resume
+            </button>
+          </div>
         </div>
         <div class="bar-right">
-          <label class="bar-field">
-            <span>Mic</span>
-            <select id="device-session" aria-label="Audio input device"></select>
-          </label>
-          <label class="bar-field">
-            <span>Engine</span>
-            <select id="model-session" aria-label="Translation engine"></select>
-          </label>
           <button
             type="button"
             id="lang-pill"
@@ -228,11 +285,149 @@
               <path d="M21 13v2a4 4 0 01-4 4H3"></path>
             </svg>
           </button>
+          <button
+            type="button"
+            id="layout"
+            class="settings-btn"
+            aria-label="Show the translation only"
+            aria-pressed="false"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+              <path d="M12 3v18"></path>
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="settings-btn"
+            popovertarget="settings"
+            aria-label="Settings"
+            title="Settings"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M19.14 12.94c.04-.31.06-.62.06-.94s-.02-.63-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54A.48.48 0 0 0 13.92 2h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.73 8.47a.47.47 0 0 0 .12.61l2.03 1.58c-.05.31-.08.64-.08.94s.02.63.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.47.47 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"
+              />
+            </svg>
+          </button>
         </div>
       </footer>
+
+      <button
+        type="button"
+        id="bar-toggle"
+        class="bar-toggle"
+        aria-label="Hide controls"
+        aria-pressed="false"
+      >
+        <svg
+          class="icon-hide-bar"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"></path>
+        </svg>
+        <svg
+          class="icon-show-bar"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"></path>
+        </svg>
+      </button>
+
+      <div id="settings" class="settings-pop" popover aria-label="Settings">
+        <label class="field">
+          <span>Microphone</span>
+          <select id="device-session" aria-label="Audio input device"></select>
+        </label>
+        <label class="field">
+          <span>Engine</span>
+          <select id="model-session" aria-label="Translation engine"></select>
+        </label>
+        <label class="field" data-pause-field>
+          <span>Pause length</span>
+          <select id="pause-session" aria-label="Pause length">
+            <option value="normal">Normal</option>
+            <option value="short">Short (faster captions)</option>
+          </select>
+        </label>
+        <div class="field">
+          <span id="text-size-label">Text size</span>
+          <div class="stepper" role="group" aria-labelledby="text-size-label">
+            <button type="button" id="text-smaller" class="stepper-btn" aria-label="Smaller text">−</button>
+            <button type="button" id="text-size-value" class="stepper-value" title="Reset to 100%" aria-live="polite">100%</button>
+            <button type="button" id="text-bigger" class="stepper-btn" aria-label="Larger text">+</button>
+          </div>
+        </div>
+        <label class="field">
+          <span>Theme</span>
+          <select id="theme-select" aria-label="Theme">
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+        <button type="button" class="phrases-btn" data-phrases-open>
+          <span>Names &amp; terms</span>
+          <span class="phrases-count" hidden></span>
+        </button>
+      </div>
     </section>
 
-    <p id="status" class="status" hidden></p>
+    <dialog id="phrases-dialog" class="dialog" aria-labelledby="phrases-title">
+      <form id="phrases-form" class="dialog-form">
+        <h2 id="phrases-title">Names &amp; terms</h2>
+        <p class="dialog-hint">
+          Helps the engine spell names and terms. Used for whichever language is
+          being spoken.
+        </p>
+        <div class="dialog-fields">
+          <label class="field">
+            <span>English</span>
+            <textarea
+              id="phrases-en"
+              rows="9"
+              spellcheck="false"
+              placeholder="One per line"
+            ></textarea>
+          </label>
+          <label class="field">
+            <span lang="th">ไทย</span>
+            <textarea
+              id="phrases-th"
+              lang="th"
+              rows="9"
+              spellcheck="false"
+              placeholder="บรรทัดละหนึ่งคำ"
+            ></textarea>
+          </label>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="phrases-cancel" class="btn">Cancel</button>
+          <button type="submit" id="phrases-save" class="btn primary">Save</button>
+        </div>
+      </form>
+    </dialog>
+
     <p id="error" class="error" hidden></p>
 
     <script type="module" src="/foh.js"></script>

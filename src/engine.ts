@@ -17,9 +17,23 @@ export type EngineSink = {
   draft?: DraftSink;
 };
 
-/** FOH direction → fixed Azure source (multilingual LID has no interim translations). */
+/**
+ * How long a pause Azure waits for before it seals a block. `short` sets
+ * Speech_SegmentationSilenceTimeoutMs to 300; `normal` keeps the SDK default.
+ * Gemini ignores it.
+ */
+export type PauseLength = "normal" | "short";
+
+export function isPauseLength(value: unknown): value is PauseLength {
+  return value === "normal" || value === "short";
+}
+
+/** FOH direction → fixed engine source (auto-detect mislabels languages; Azure LID has no interim translations). */
 export type EngineStartOpts = {
   source?: Lang;
+  /** Phrase list for `source` only (names, sponsors, jargon). Both engines bias recognition to it. */
+  phrases?: readonly string[];
+  pauseLength?: PauseLength;
 };
 
 export type TranslationEngine = {

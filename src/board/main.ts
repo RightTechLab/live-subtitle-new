@@ -36,6 +36,10 @@ const cardsEl = requireElement(
   (node): node is HTMLOListElement => node instanceof HTMLOListElement,
 );
 
+const MAX_CARDS = 4;
+/** The current card may shrink to this share of its CSS size before the top clips. */
+const FIT_FLOOR = 0.5;
+
 let lang: Lang;
 try {
   lang = readLang(location.search);
@@ -47,6 +51,45 @@ try {
 document.documentElement.lang = lang;
 let board: Board = emptyBoard(lang);
 
+/**
+ * Keep the current card whole: drop older cards first, then shrink the
+ * current card toward FIT_FLOOR. Past the floor the top clips under a fade.
+ */
+function fit(): void {
+  const current = cardsEl.lastElementChild;
+  if (!(current instanceof HTMLElement)) return;
+  current.style.fontSize = "";
+  cardsEl.dataset.clipped = "false";
+  const room = cardsEl.clientHeight;
+  const top = cardsEl.getBoundingClientRect().top;
+  for (
+    let oldest = cardsEl.firstElementChild;
+    oldest &&
+    oldest !== current &&
+    oldest.getBoundingClientRect().top < top - 0.5;
+    oldest = cardsEl.firstElementChild
+  ) {
+    oldest.remove();
+  }
+  if (current.offsetHeight <= room) return;
+
+  const max = parseFloat(getComputedStyle(current).fontSize);
+  let lo = max * FIT_FLOOR;
+  let hi = max;
+  current.style.fontSize = `${lo}px`;
+  if (current.offsetHeight > room) {
+    cardsEl.dataset.clipped = "true";
+    return;
+  }
+  while (hi - lo > 0.5) {
+    const mid = (lo + hi) / 2;
+    current.style.fontSize = `${mid}px`;
+    if (current.offsetHeight <= room) lo = mid;
+    else hi = mid;
+  }
+  current.style.fontSize = `${lo}px`;
+}
+
 function paint(next: Board): void {
   if (next.phase === "live") {
     chromeEl.hidden = true;
@@ -56,18 +99,21 @@ function paint(next: Board): void {
     chromeEl.textContent = next.phase === "fixture" ? "Rehearsal" : "Down";
   }
 
-  const visible = next.cards.slice(-4);
   const list = document.createDocumentFragment();
-  for (const [index, card] of visible.entries()) {
+  for (const card of next.cards.slice(-MAX_CARDS)) {
     const item = document.createElement("li");
     item.dataset.seq = String(card.seq);
     item.textContent = card.text;
-    if (index === visible.length - 1) item.className = "current";
     list.append(item);
   }
+  list.lastElementChild?.classList.add("current");
   cardsEl.replaceChildren(list);
+  fit();
 }
 
+// Going full-screen or loading the Thai font changes what fits.
+new ResizeObserver(() => paint(board)).observe(cardsEl);
+void document.fonts.ready.then(() => paint(board));
 paint(board);
 
 function connect(): void {
@@ -79,6 +125,8 @@ function connect(): void {
   socket.addEventListener("message", (message) => {
     try {
       const event = decode(String(message.data));
+      // The desk mic meter ticks 10×/s; nothing on a board changes.
+      if (event.kind === "level") return;
       board = apply(board, event);
       paint(board);
     } catch {

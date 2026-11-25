@@ -30,6 +30,11 @@ export type BoardEvent =
   | {
       readonly kind: "status";
       readonly phase: Phase;
+    }
+  | {
+      /** Mic input RMS, 0..1, for the desk meter. Stage boards ignore this. */
+      readonly kind: "level";
+      readonly level: number;
     };
 
 export class ProtocolError extends Error {
@@ -52,11 +57,12 @@ export function parseLang(value: string | null | undefined): Lang | null {
   return null;
 }
 
+export function otherLang(lang: Lang): Lang {
+  return lang === "en" ? "th" : "en";
+}
+
 export function readLang(search: string): Lang {
-  const params = new URLSearchParams(
-    search.startsWith("?") ? search.slice(1) : search,
-  );
-  const lang = parseLang(params.get("lang"));
+  const lang = parseLang(new URLSearchParams(search).get("lang"));
   if (!lang) {
     throw new ProtocolError("Open /board?lang=en or /board?lang=th");
   }
@@ -121,14 +127,22 @@ export function draft(
   };
 }
 
+/** Mic input level for the desk meter. Stage boards ignore this. */
+export function level(value: number): BoardEvent {
+  if (!Number.isFinite(value) || value < 0 || value > 1) {
+    throw new ProtocolError("level must be a number in 0..1");
+  }
+  return { kind: "level", level: value };
+}
+
 export function apply(board: Board, event: BoardEvent): Board {
   if (event.kind === "status") {
     if (board.phase === event.phase) return board;
     return { ...board, phase: event.phase };
   }
 
-  // Stage boards stay locked-finals only (no live draft flicker).
-  if (event.kind === "draft") {
+  // Stage boards stay locked-finals only (no live draft flicker, no meter).
+  if (event.kind === "draft" || event.kind === "level") {
     return board;
   }
 
@@ -159,28 +173,42 @@ type WireV1 =
       v: 1;
       kind: "status";
       phase: Phase;
+    }
+  | {
+      v: 1;
+      kind: "level";
+      level: number;
     };
 
+function toWire(event: BoardEvent): WireV1 {
+  switch (event.kind) {
+    case "block":
+      return {
+        v: 1,
+        kind: "block",
+        seq: event.seq,
+        source: event.source,
+        text: { en: event.text.en, th: event.text.th },
+      };
+    case "draft":
+      return {
+        v: 1,
+        kind: "draft",
+        text: event.text ? { en: event.text.en, th: event.text.th } : null,
+      };
+    case "status":
+      return { v: 1, kind: "status", phase: event.phase };
+    case "level":
+      return { v: 1, kind: "level", level: event.level };
+    default: {
+      const _exhaustive: never = event;
+      return _exhaustive;
+    }
+  }
+}
+
 export function encode(event: BoardEvent): string {
-  const wire: WireV1 =
-    event.kind === "block"
-      ? {
-          v: 1,
-          kind: "block",
-          seq: event.seq,
-          source: event.source,
-          text: { en: event.text.en, th: event.text.th },
-        }
-      : event.kind === "draft"
-        ? {
-            v: 1,
-            kind: "draft",
-            text: event.text
-              ? { en: event.text.en, th: event.text.th }
-              : null,
-          }
-        : { v: 1, kind: "status", phase: event.phase };
-  return JSON.stringify(wire);
+  return JSON.stringify(toWire(event));
 }
 
 export function decode(raw: unknown): BoardEvent {
@@ -246,6 +274,13 @@ export function decode(raw: unknown): BoardEvent {
       throw new ProtocolError("draft.text must include en and th strings");
     }
     return draft({ en: lines.en, th: lines.th });
+  }
+
+  if (record.kind === "level") {
+    if (typeof record.level !== "number") {
+      throw new ProtocolError("level.level is invalid");
+    }
+    return level(record.level);
   }
 
   throw new ProtocolError("unknown wire kind");

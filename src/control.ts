@@ -2,8 +2,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   currentAudioDeviceId,
   listAudioDevices,
+  setLevelListener,
 } from "./audio.ts";
-import type { TranslationEngine } from "./engine.ts";
+import { isPauseLength, type PauseLength, type TranslationEngine } from "./engine.ts";
 import type { Mode } from "./engines/index.ts";
 import { selectEngine } from "./engines/index.ts";
 import { runFixture } from "./fixture.ts";
@@ -14,6 +15,13 @@ import {
   listEngineChoices,
   modeFromChoice,
 } from "./models.ts";
+import {
+  loadPhraseLists,
+  parsePhraseLists,
+  PHRASES_FILE,
+  savePhraseLists,
+  type PhraseLists,
+} from "./phrases.ts";
 import { isLang, type Lang } from "./shared/board-event.ts";
 
 export type ControlState = {
@@ -23,6 +31,7 @@ export type ControlState = {
   audioDevice: string;
   model: string;
   source: Lang;
+  pauseLength: PauseLength;
 };
 
 export type Control = {
@@ -32,6 +41,8 @@ export type Control = {
   setAudioDevice(id: string): Promise<void>;
   setModel(id: string): Promise<void>;
   setSource(source: Lang): Promise<void>;
+  setPauseLength(pauseLength: PauseLength): Promise<void>;
+  setPhrases(raw: unknown): Promise<void>;
   handle(
     req: IncomingMessage,
     res: ServerResponse,
@@ -39,12 +50,15 @@ export type Control = {
   ): Promise<boolean>;
 };
 
-function readJsonBody(req: IncomingMessage): Promise<unknown> {
+function readJsonBody(
+  req: IncomingMessage,
+  maxBytes = 64_000,
+): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => {
       chunks.push(chunk);
-      if (chunks.reduce((n, c) => n + c.length, 0) > 64_000) {
+      if (chunks.reduce((n, c) => n + c.length, 0) > maxBytes) {
         reject(new Error("body too large"));
         req.destroy();
       }
@@ -82,6 +96,10 @@ function engineLabel(mode: Mode): ControlState["engine"] {
   return mode.kind === "fixture" ? "fixture" : mode.id;
 }
 
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((phrase, i) => phrase === b[i]);
+}
+
 export function createControl(opts: {
   getHub: () => Hub;
   mode: Mode;
@@ -89,10 +107,15 @@ export function createControl(opts: {
   const { getHub } = opts;
   let mode: Mode = opts.mode;
   let sourceLang: Lang = "en";
+  let pauseLength: PauseLength = "normal";
   let running = false;
   let starting = false;
   let stopFixture: (() => void) | undefined;
   let liveEngine: TranslationEngine | undefined;
+  let phrases: PhraseLists = loadPhraseLists(PHRASES_FILE);
+  /** Both live engines bias recognition to the source list; rehearsal has no ASR. */
+  const phrasesApply = () => mode.kind === "engine";
+  setLevelListener((level) => getHub().level(level));
 
   const control: Control = {
     state() {
@@ -104,6 +127,7 @@ export function createControl(opts: {
         audioDevice: currentAudioDeviceId(),
         model: currentChoiceForMode(mode),
         source: sourceLang,
+        pauseLength,
       };
     },
 
@@ -129,7 +153,7 @@ export function createControl(opts: {
             final: (utterance) => hub.commit(utterance),
             draft: (text) => hub.draft(text),
           },
-          { source: sourceLang },
+          { source: sourceLang, phrases: phrases[sourceLang], pauseLength },
         );
         hub.phase("live");
         running = true;
@@ -240,6 +264,34 @@ export function createControl(opts: {
       }
     },
 
+    /** Only Azure reads it, so only a live Azure session restarts. */
+    async setPauseLength(next: PauseLength) {
+      if (pauseLength === next) return;
+      const restart = running && mode.kind === "engine" && mode.id === "azure";
+      if (restart) {
+        await control.stop();
+      }
+      pauseLength = next;
+      console.log(`pause length set to ${pauseLength}`);
+      if (restart) {
+        await control.start();
+      }
+    },
+
+    async setPhrases(raw: unknown) {
+      const next = parsePhraseLists(raw);
+      await savePhraseLists(PHRASES_FILE, next);
+      const changed = !sameList(phrases[sourceLang], next[sourceLang]);
+      phrases = next;
+      console.log(
+        `phrases saved (en ${next.en.length}, th ${next.th.length})`,
+      );
+      if (running && phrasesApply() && changed) {
+        await control.stop();
+        await control.start();
+      }
+    },
+
     async handle(req, res, url) {
       if (!url.pathname.startsWith("/api/")) return false;
 
@@ -258,6 +310,14 @@ export function createControl(opts: {
             isLang((body as { source: unknown }).source)
           ) {
             sourceLang = (body as { source: Lang }).source;
+          }
+          if (
+            typeof body === "object" &&
+            body !== null &&
+            "pauseLength" in body &&
+            isPauseLength(body.pauseLength)
+          ) {
+            pauseLength = body.pauseLength;
           }
           await control.start();
           sendJson(res, 200, control.state());
@@ -282,9 +342,41 @@ export function createControl(opts: {
           return true;
         }
 
+        if (req.method === "POST" && url.pathname === "/api/pause-length") {
+          const body = await readJsonBody(req);
+          if (
+            typeof body !== "object" ||
+            body === null ||
+            !("pauseLength" in body) ||
+            !isPauseLength(body.pauseLength)
+          ) {
+            sendJson(res, 400, { error: "pauseLength must be normal or short" });
+            return true;
+          }
+          await control.setPauseLength(body.pauseLength);
+          sendJson(res, 200, control.state());
+          return true;
+        }
+
         if (req.method === "POST" && url.pathname === "/api/control/stop") {
           await control.stop();
           sendJson(res, 200, control.state());
+          return true;
+        }
+
+        if (req.method === "GET" && url.pathname === "/api/phrases") {
+          sendJson(res, 200, { phrases, enabled: phrasesApply() });
+          return true;
+        }
+
+        if (req.method === "PUT" && url.pathname === "/api/phrases") {
+          // 500 Thai phrases × 200 chars × 3 UTF-8 bytes per list, plus JSON.
+          await control.setPhrases(await readJsonBody(req, 1_000_000));
+          sendJson(res, 200, {
+            phrases,
+            enabled: phrasesApply(),
+            control: control.state(),
+          });
           return true;
         }
 
