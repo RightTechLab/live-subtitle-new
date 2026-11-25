@@ -1,0 +1,139 @@
+workshop-day2
+
+== English box ==
+Bitcoin
+Lightning
+Lightning Network
+Lightning address
+Nostr
+Nostr relay
+npub
+zaps
+sats
+satoshis
+Satoshi Nakamoto
+Bitcoin node
+full node
+Bitcoin Core
+UTXO
+mempool
+multisig
+self-custody
+hardware wallet
+seed phrase
+private key
+sidechain
+Liquid
+peg-in
+Ark
+ecash
+Cashu
+Fedimint
+Fedi
+Umbrel
+Electrum
+LNURL
+Taproot
+hashrate
+halving
+proof of work
+fiat
+CBDC
+stablecoin
+shitcoin
+HODL
+plebs
+layer two
+on-chain
+LSP
+Wallet of Satoshi
+Phoenix wallet
+Blink
+Krutt
+Bitkub
+Right Shift
+Bitcoin Thailand
+Piriya
+Neil Woodfine
+Lonlaam
+lonlaam.com
+
+== Thai box ==
+Bitcoin
+บิตคอยน์
+Lightning
+ไลท์นิ่ง
+Lightning Network
+on-chain
+Nostr
+นอสเตอร์
+relay
+sats
+ซาโตชิ
+node
+โหนด
+wallet
+วอลเล็ต
+hardware wallet
+private key
+ไพรเวทคีย์
+public key
+seed phrase
+self-custody
+Wallet of Satoshi
+Open Node
+invoice
+POS
+Umbrel
+Fedi
+Ark
+Liquid
+ecash
+mining
+เครื่องขุด
+นักขุด
+BTC
+เงินเฟียต
+fiat
+เงินเฟ้อ
+บล็อกเชน
+ฮาล์ฟวิ่ง
+CBDC
+exchange
+open source
+community
+คอมมูนิตี้
+adoption
+DCA
+Right Shift
+Bitcoin Thailand
+Notoshi
+Bitcast
+Codekids
+Krutt
+Bitkub
+อาจารย์พิริยะ
+พิริยะ
+ล้นหลาม
+Lonlaam
+lonlaam.com
+วัชราภรณ์ ดอนแสง
+วัชราภรณ์
+ชาญวุฒิ นรชาญ
+ชาญวุฒิ
+Smart Coin
+พฤกษ์ สระศรีทอง
+ดร.พฤกษ์
+Inw Cash
+สิรภพ นิลบดี
+สิรภพ
+กฤตนัย เพียรเจริญ
+กฤตนัย
+MEKHA
+เมฆา
+พิริยะ สัมพันธารักษ์
+อาจารย์ต๊ำ
+ภูวิศ พึ่งแผ่นดิน
+ภูวิศ
+multisig
+มัลติซิก

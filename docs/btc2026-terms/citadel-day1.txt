@@ -1,0 +1,160 @@
+citadel-day1
+
+== English box ==
+Bitcoin
+Lightning
+Lightning Network
+Lightning address
+Nostr
+Nostr relay
+npub
+zaps
+sats
+satoshis
+Satoshi Nakamoto
+Bitcoin node
+full node
+Bitcoin Core
+UTXO
+mempool
+multisig
+self-custody
+hardware wallet
+seed phrase
+private key
+sidechain
+Liquid
+peg-in
+Ark
+ecash
+Cashu
+Fedimint
+Fedi
+Umbrel
+Electrum
+LNURL
+Taproot
+hashrate
+halving
+proof of work
+fiat
+CBDC
+stablecoin
+shitcoin
+HODL
+plebs
+layer two
+on-chain
+LSP
+Wallet of Satoshi
+Phoenix wallet
+Blink
+Krutt
+Bitkub
+Right Shift
+Bitcoin Thailand
+Piriya
+Neil Woodfine
+Lonlaam
+lonlaam.com
+Kevin Loaec
+Dan Gould
+Luis Schwab
+Piccolo
+Zach Wizenberg
+Gaelle Wizenberg
+Wizenberg
+Keypleb
+Marek Feder
+Jimmy Kostro
+orange pill
+orange-pill
+Soft Simon
+Mineey
+Paperpsych
+Floresta
+Utreexo
+Payjoin
+bit_aloo
+Stratum V2
+mining pool
+mining decentralization
+thesvn
+L402
+ngx-l402
+NGINX
+Jack Tinney
+AQUA
+AQUA Pay
+Bitcoin maxi
+
+== Thai box ==
+Bitcoin
+บิตคอยน์
+Lightning
+ไลท์นิ่ง
+Lightning Network
+on-chain
+Nostr
+นอสเตอร์
+relay
+sats
+ซาโตชิ
+node
+โหนด
+wallet
+วอลเล็ต
+hardware wallet
+private key
+ไพรเวทคีย์
+public key
+seed phrase
+self-custody
+Wallet of Satoshi
+Open Node
+invoice
+POS
+Umbrel
+Fedi
+Ark
+Liquid
+ecash
+mining
+เครื่องขุด
+นักขุด
+BTC
+เงินเฟียต
+fiat
+เงินเฟ้อ
+บล็อกเชน
+ฮาล์ฟวิ่ง
+CBDC
+exchange
+open source
+community
+คอมมูนิตี้
+adoption
+DCA
+Right Shift
+Bitcoin Thailand
+Notoshi
+Bitcast
+Codekids
+Krutt
+Bitkub
+อาจารย์พิริยะ
+พิริยะ
+ล้นหลาม
+Lonlaam
+lonlaam.com
+พิริยะ สัมพันธารักษ์
+อรรถพล สุคนธาภิรมย์
+นพ.อรรถพล
+หมออรรถพล
+เทวพจน์ สัมพันธารักษ์
+เทวพจน์
+Deep State
+รัฐลึก
+New World Order
+Mass Psychosis
+Mass Surveillance
