@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
 import fs from "node:fs";
 import type { Readable } from "node:stream";
 
@@ -15,6 +15,7 @@ export type AudioDevice = {
 };
 
 const SAMPLE_RATE = 16000;
+const WINDOWS = process.platform === "win32";
 /** 100 ms of mono s16le at 16 kHz. */
 const CHUNK_BYTES = SAMPLE_RATE * 2 * 0.1;
 
@@ -78,10 +79,7 @@ function ffmpegMic(device: string): PcmStream {
     "-hide_banner",
     "-loglevel",
     "error",
-    "-f",
-    "avfoundation",
-    "-i",
-    `:${device}`,
+    ...micInputArgs(device),
     "-ac",
     "1",
     "-ar",
@@ -183,16 +181,67 @@ export function parseAvfoundationAudioDevices(raw: string): AudioDevice[] {
   return devices;
 }
 
+/** Newer ffmpeg tags each device line `"Name" (audio)`; ffmpeg 4.4 and earlier lists them under "DirectShow audio/video devices" headers instead. */
+export function parseDshowAudioDevices(raw: string): AudioDevice[] {
+  const names: string[] = [];
+  let inAudioSection = false;
+  for (const line of raw.split(/\r?\n/)) {
+    if (/DirectShow audio devices/i.test(line)) {
+      inAudioSection = true;
+      continue;
+    }
+    if (/DirectShow video devices/i.test(line)) {
+      inAudioSection = false;
+      continue;
+    }
+    if (/Alternative name/i.test(line)) continue;
+    const match = line.match(/"([^"]+)"(?:\s+\(([^)]*)\))?\s*$/);
+    if (!match) continue;
+    const kind = match[2];
+    if (kind === undefined ? inAudioSection : kind.includes("audio")) {
+      names.push(match[1]!);
+    }
+  }
+  return names.map((name, i) => ({ id: String(i), name }));
+}
+
+const LIST_DEVICES_ARGS = WINDOWS
+  ? ["-hide_banner", "-f", "dshow", "-list_devices", "true", "-i", "dummy"]
+  : ["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""];
+
+const parseAudioDevices = WINDOWS
+  ? parseDshowAudioDevices
+  : parseAvfoundationAudioDevices;
+
+function micInputArgs(device: string): string[] {
+  if (!WINDOWS) return ["-f", "avfoundation", "-i", `:${device}`];
+  const listed = spawnSync("ffmpeg", LIST_DEVICES_ARGS, {
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  if (listed.error) {
+    throw new Error(`ffmpeg failed to list devices: ${listed.error.message}`);
+  }
+  const devices = parseDshowAudioDevices(listed.stderr);
+  const match = devices.find((d) => d.id === device);
+  if (!match) {
+    const known =
+      devices.map((d) => `${d.id}=${d.name}`).join(", ") ||
+      `none; ffmpeg said: ${listed.stderr.trim().slice(-300)}`;
+    throw new Error(`no dshow audio device ${device} (found: ${known})`);
+  }
+  // dshow defaults to the device's own buffer, typically a multiple of 500 ms; 50 ms keeps captions close to the speaker.
+  return ["-f", "dshow", "-audio_buffer_size", "50", "-i", `audio=${match.name}`];
+}
+
 export function listAudioDevices(): Promise<AudioDevice[]> {
   return new Promise((resolve, reject) => {
     let stderr = "";
     let child: ChildProcessByStdio<null, Readable, Readable>;
     try {
-      child = spawn(
-        "ffmpeg",
-        ["-f", "avfoundation", "-list_devices", "true", "-i", ""],
-        { stdio: ["ignore", "pipe", "pipe"] },
-      );
+      child = spawn("ffmpeg", LIST_DEVICES_ARGS, {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
     } catch (err) {
       reject(
         new Error(
@@ -209,14 +258,15 @@ export function listAudioDevices(): Promise<AudioDevice[]> {
       reject(err);
     });
     child.on("close", () => {
-      resolve(parseAvfoundationAudioDevices(stderr));
+      resolve(parseAudioDevices(stderr));
     });
   });
 }
 
 /**
  * FOH / local capture door.
- * AUDIO_SOURCE=mic (default) uses ffmpeg avfoundation. Set AUDIO_DEVICE (default 0).
+ * AUDIO_SOURCE=mic (default) uses ffmpeg avfoundation (macOS) or dshow (Windows).
+ * Set AUDIO_DEVICE (default 0) to a position in the device list.
  * AUDIO_SOURCE=fifo:/path/to.pcm reads raw s16le mono 16 kHz.
  */
 export function readPcm(): PcmStream {

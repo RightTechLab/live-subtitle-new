@@ -223,7 +223,12 @@ export const geminiEngine: TranslationEngine = {
       },
     });
 
-    pcm = readPcm();
+    try {
+      pcm = readPcm();
+    } catch (err) {
+      session.close();
+      throw err;
+    }
     console.log(
       `gemini capture started model=${model} ${source}→${target} vocabulary=${phrases.length} device=${process.env.AUDIO_DEVICE?.trim() || "0"}`,
     );
