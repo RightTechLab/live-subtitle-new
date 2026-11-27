@@ -67,6 +67,11 @@ body[data-screen="setup"] #session {
   display: none !important;
 }
 
+/* Short laptop screens: the setup form is taller than the window. */
+body[data-screen="setup"] {
+  overflow-y: auto;
+}
+
 body[data-screen="session"] #setup {
   display: none !important;
 }
